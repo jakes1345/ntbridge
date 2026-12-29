@@ -1,13 +1,16 @@
 CC       ?= gcc
 MINGW_CC ?= x86_64-w64-mingw32-gcc
+PYTEST   ?= pytest
 PREFIX   ?= /usr/local
 
 CFLAGS   := -O2 -Wall -Wextra -Wno-unused-parameter -std=gnu11
 LDFLAGS  := -lpthread -lm
 
-SRCS     := $(wildcard src/*.c)
-HDRS     := $(wildcard src/*.h)
-NTRUN    := build/ntrun
+SRCS        := $(wildcard src/*.c)
+HDRS        := $(wildcard src/*.h)
+NTRUN       := build/ntrun
+WIN_RUNNER  := build/ntbridge-win-runner.exe
+PARSER_TEST := build/test_handoff_parser
 
 TEST_SRCS := tests/hello.c tests/fileio.c tests/threads.c tests/memory.c tests/unimpl.c
 TEST_EXES := $(patsubst tests/%.c,build/tests/%.exe,$(TEST_SRCS)) build/tests/win32_raw.exe
@@ -15,11 +18,19 @@ DEMO_EXES := build/demos/bench.exe
 
 .PHONY: all tests check install clean
 
-all: $(NTRUN)
+all: $(NTRUN) $(WIN_RUNNER) $(PARSER_TEST)
 
 $(NTRUN): $(SRCS) $(HDRS)
 	@mkdir -p build
 	$(CC) $(CFLAGS) -o $@ $(SRCS) $(LDFLAGS)
+
+$(WIN_RUNNER): switcher/windows/runner.c switcher/windows/handoff_parser.c switcher/windows/handoff_parser.h
+	@mkdir -p build
+	$(MINGW_CC) -O2 -Wall -Wextra -Wno-unused-parameter -o $@ switcher/windows/runner.c switcher/windows/handoff_parser.c -lkernel32 -luser32 -ladvapi32 -lshell32
+
+$(PARSER_TEST): switcher/tests/test_handoff_parser.c switcher/windows/handoff_parser.c switcher/windows/handoff_parser.h
+	@mkdir -p build
+	$(CC) $(CFLAGS) -o $@ switcher/tests/test_handoff_parser.c switcher/windows/handoff_parser.c
 
 tests: $(TEST_EXES) $(DEMO_EXES)
 
@@ -41,10 +52,19 @@ build/demos/bench.exe: demos/bench.c
 
 check: all tests
 	./tests/run_tests.sh
+	./$(PARSER_TEST)
+	./$(NTRUN) ./$(WIN_RUNNER) --self-test
+	$(PYTEST) -v switcher/tests/
 
 install: all
 	install -d $(DESTDIR)$(PREFIX)/bin
+	install -d $(DESTDIR)$(PREFIX)/lib/ntbridge
+	install -d $(DESTDIR)$(PREFIX)/share/ntbridge/windows-scripts
 	install -m 0755 $(NTRUN) $(DESTDIR)$(PREFIX)/bin/ntrun
+	cp -r switcher/linux/ntswitch $(DESTDIR)$(PREFIX)/lib/ntbridge/
+	install -m 0755 os/files/usr/bin/ntswitch $(DESTDIR)$(PREFIX)/bin/ntswitch
+	install -m 0644 $(WIN_RUNNER) $(DESTDIR)$(PREFIX)/share/ntbridge/ntbridge-win-runner.exe
+	install -m 0644 switcher/windows/scripts/*.ps1 $(DESTDIR)$(PREFIX)/share/ntbridge/windows-scripts/
 
 clean:
 	rm -rf build

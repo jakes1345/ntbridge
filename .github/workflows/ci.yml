@@ -12,13 +12,13 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - name: Install build and MinGW cross-compile toolchain
+      - name: Install build, MinGW cross-compile, and Python test tools
         run: |
           sudo apt-get update
-          sudo apt-get install -y build-essential gcc-mingw-w64-x86-64 file
+          sudo apt-get install -y build-essential gcc-mingw-w64-x86-64 file python3-pytest
 
-      - name: Build ntrun and run Windows x64 test suite
+      - name: Build ntrun, Windows runner, and run all test suites
         run: make clean && make check
 
       - name: Syntax-check shell scripts
-        run: bash -n tests/run_tests.sh os/scripts/build-iso.sh os/files/usr/bin/ntbridge-*
+        run: bash -n tests/run_tests.sh os/scripts/build-iso.sh os/files/usr/bin/ntbridge-* os/files/usr/bin/ntswitch

@@ -944,12 +944,13 @@ static WINAPI BOOL k32_InitializeCriticalSectionEx(void *cs, DWORD spin, DWORD f
 static WINAPI void k32_EnterCriticalSection(void *cs) { pthread_mutex_lock(cs_mutex(cs)); }
 static WINAPI void k32_LeaveCriticalSection(void *cs) { pthread_mutex_unlock(cs_mutex(cs)); }
 static WINAPI BOOL k32_TryEnterCriticalSection(void *cs) { return pthread_mutex_trylock(cs_mutex(cs)) == 0; }
-static WINAPI void k32_DeleteCriticalSection(void *cs)
+void nt_delete_cs(void *cs)
 {
     pthread_mutex_t **slot = cs;
     if (*slot && *slot != (void *)(intptr_t)-1) { pthread_mutex_destroy(*slot); free(*slot); }
     *slot = NULL;
 }
+static WINAPI void k32_DeleteCriticalSection(void *cs) { nt_delete_cs(cs); }
 
 /* SRWLOCK (Vista+): pointer-sized, zero = unlocked. */
 static pthread_rwlock_t *srw(void **lock)

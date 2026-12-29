@@ -128,19 +128,33 @@ static WINAPI struct lconv *ms_localeconv(void) { return localeconv(); }
 /* FILE mapping                                                          */
 /* ===================================================================== */
 
-/* msvcrt's FILE is 48 bytes on x64; programs only ever take addresses. */
-static char ms_iob[3][48];
+/* msvcrt's _iob table has 20 entries of 48 bytes each on x64. External
+ * FILE* handles returned by fopen() are wrapped in struct ms_file so
+ * MinGW's _lock_file() finds a valid zeroed CRITICAL_SECTION at +0x30
+ * instead of trampling glibc's internal _IO_FILE layout. */
+#define MS_FILE_MAGIC 0x4E544246494C4531ULL
+struct ms_file {
+    char     _iob[48];
+    uint8_t  cs[40];
+    uint64_t magic;
+    FILE    *real;
+};
+
+static char ms_iob[20][48];
 
 static FILE *F(void *f)
 {
+    if (!f) return NULL;
     if (f == ms_iob[0]) return stdin;
     if (f == ms_iob[1]) return stdout;
     if (f == ms_iob[2]) return stderr;
+    struct ms_file *mf = (struct ms_file *)f;
+    if (mf->magic == MS_FILE_MAGIC) return mf->real;
     return (FILE *)f;
 }
 
 static WINAPI void *ms___iob_func(void) { return ms_iob; }
-static WINAPI void *ms___acrt_iob_func(unsigned i) { return ms_iob[i < 3 ? i : 0]; }
+static WINAPI void *ms___acrt_iob_func(unsigned i) { return ms_iob[i < 20 ? i : 0]; }
 
 /* ===================================================================== */
 /* printf family (Microsoft format semantics)                            */
@@ -477,7 +491,20 @@ static WINAPI int    ms_fgetc(void *f)                 { return fgetc(F(f)); }
 static WINAPI int    ms_getchar(void)                  { return getchar(); }
 static WINAPI int    ms_ungetc(int c, void *f)         { return ungetc(c, F(f)); }
 static WINAPI int    ms_fflush(void *f)                { return fflush(f ? F(f) : NULL); }
-static WINAPI int    ms_fclose(void *f)                { return fclose(F(f)); }
+static WINAPI int ms_fclose(void *f)
+{
+    if (!f) return EOF;
+    if (f == ms_iob[0] || f == ms_iob[1] || f == ms_iob[2]) return fclose(F(f));
+    struct ms_file *mf = (struct ms_file *)f;
+    if (mf->magic == MS_FILE_MAGIC) {
+        int r = fclose(mf->real);
+        nt_delete_cs(mf->cs);
+        mf->magic = 0;
+        free(mf);
+        return r;
+    }
+    return fclose((FILE *)f);
+}
 static WINAPI int    ms_fseek(void *f, int32_t off, int w){ return fseek(F(f), off, w); }
 static WINAPI int    ms__fseeki64(void *f, long long off, int w) { return fseeko(F(f), off, w); }
 static WINAPI int32_t ms_ftell(void *f)                { return (int32_t)ftell(F(f)); }
@@ -508,7 +535,12 @@ static WINAPI void *ms_fopen(const char *name, const char *mode)
     m[j] = 0;
     FILE *f = fopen(p, m);
     free(p);
-    return f;
+    if (!f) return NULL;
+    struct ms_file *mf = calloc(1, sizeof *mf);
+    if (!mf) { fclose(f); return NULL; }
+    mf->magic = MS_FILE_MAGIC;
+    mf->real = f;
+    return mf;
 }
 
 static WINAPI int ms_remove(const char *name)

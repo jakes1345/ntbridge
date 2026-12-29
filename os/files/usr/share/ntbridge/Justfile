@@ -3,7 +3,17 @@
 ntbridge-status:
     ntrun --info
     ntbridge-binfmt status
+    ntswitch doctor
     @if [ -e /dev/ntsync ]; then echo "ntsync: active"; else echo "ntsync: unavailable"; fi
+
+ntbridge-switch:
+    ntswitch ui
+
+ntbridge-doctor:
+    ntswitch doctor
+
+ntbridge-sync:
+    ntswitch sync
 
 ntbridge-setup:
     ntbridge-setup

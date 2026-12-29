@@ -57,9 +57,10 @@ struct nt_image {
 int nt_load_image(const char *path, struct nt_image *img, int flags);
 extern struct nt_image nt_main_image;
 
-/* ---- threads (kernel32.c) ----------------------------------------- */
+/* ---- threads & sync (kernel32.c) ---------------------------------- */
 HANDLE nt_create_thread(size_t stack, DWORD (WINAPI *fn)(void *), void *param, DWORD flags, DWORD *tid);
 void   nt_exit_thread(DWORD code);
+void   nt_delete_cs(void *cs);
 
 /* ---- TEB / PEB (teb.c) -------------------------------------------- */
 extern void *nt_peb;

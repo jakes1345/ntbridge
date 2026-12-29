@@ -1,0 +1,317 @@
+"""Comprehensive tests for NTBridge Kernel Switcher (ntswitch + ntbridge-win-runner.exe)."""
+
+from __future__ import annotations
+
+import json
+import subprocess
+import sys
+import time
+from pathlib import Path
+
+import pytest
+
+REPO_ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(REPO_ROOT / "switcher" / "linux"))
+
+from ntswitch.cli import main as cli_main
+from ntswitch.efi import (
+    find_esp_mount,
+    find_windows_entry,
+    parse_efibootmgr,
+    set_boot_next,
+    validate_boot_id,
+)
+from ntswitch.handoff import clear_handoff, read_handoff, read_last_run, write_handoff
+from ntswitch.launcher import launch_game, launch_windows_desktop
+from ntswitch.library import load_library, sync_libraries
+from ntswitch.models import GameEntry, HandoffPayload, SwitcherConfig
+
+SAMPLE_EFIBOOTMGR = """\
+BootCurrent: 0001
+Timeout: 2 seconds
+BootOrder: 0001,0002,0000,0003
+Boot0000* Fedora Linux\tHD(1,GPT,1111,0x800,0x100000)/File(\\EFI\\fedora\\shimx64.efi)
+Boot0001* NTBridge OS  HD(1,GPT,1111,0x800,0x100000)/File(\\EFI\\fedora\\grubx64.efi)
+Boot0002* Windows Boot Manager\tHD(1,GPT,1111,0x800,0x100000)/File(\\EFI\\Microsoft\\Boot\\BOOTMGFW.EFI)WINDOWS
+Boot0003  UEFI: PXE IPv4  PciRoot(0x0)/Pci(0x1f,0x6)
+"""
+
+
+def test_parse_efibootmgr_and_find_windows() -> None:
+    state = parse_efibootmgr(SAMPLE_EFIBOOTMGR)
+    assert state.boot_current == "0001"
+    assert state.boot_next is None
+    assert state.boot_order == ["0001", "0002", "0000", "0003"]
+    assert len(state.entries) == 4
+    assert state.entries[3].active is False
+
+    win = find_windows_entry(state)
+    assert win is not None
+    assert win.boot_id == "0002"
+    assert win.label == "Windows Boot Manager"
+
+    # Also test label fallback when bootmgfw.efi path is absent
+    label_only = "Boot000A* Windows Boot Manager\tHD(1,GPT,abcd)"
+    st2 = parse_efibootmgr(label_only)
+    win2 = find_windows_entry(st2)
+    assert win2 is not None and win2.boot_id == "000A"
+
+
+def test_boot_id_validation() -> None:
+    assert validate_boot_id("00a2") == "00A2"
+    for bad in ("", "000", "00001", "000G", "0001; rm -rf /", "-n 0002"):
+        with pytest.raises(ValueError):
+            validate_boot_id(bad)
+    with pytest.raises(ValueError):
+        set_boot_next("bad!", dry_run=True)
+
+
+def test_find_esp_override(tmp_path: Path) -> None:
+    assert find_esp_mount(str(tmp_path)) == tmp_path
+    assert find_esp_mount(str(tmp_path / "does-not-exist")) is None
+
+
+def test_handoff_roundtrip_sanitize_and_clear(tmp_path: Path) -> None:
+    hdir = tmp_path / "NTBridge"
+    now = int(time.time())
+    payload = HandoffPayload(
+        id="apex-legends",
+        name="Apex\nLegends\r\n",
+        launcher="steam",
+        target="steam://rungameid/1172470",
+        args="-novid",
+        watch_process="r5apex_dx12.exe, r5apex.exe",
+        launch_timeout_sec=90,
+        countdown_sec=4,
+        return_to_linux=True,
+        created_at=now,
+        expires_at=now + 300,
+        nonce="deadbeef12345678",
+    )
+    hpath = write_handoff(hdir, payload)
+    assert hpath.is_file()
+    assert not (hdir / "handoff.ini.tmp").exists()
+
+    parsed = read_handoff(hdir)
+    assert parsed is not None
+    assert parsed.id == "apex-legends"
+    assert "\n" not in parsed.name and "\r" not in parsed.name
+    assert parsed.name == "Apex Legends"
+    assert parsed.nonce == "deadbeef12345678"
+    assert parsed.return_to_linux is True
+
+    assert clear_handoff(hdir) is True
+    assert read_handoff(hdir) is None
+    assert clear_handoff(hdir) is False
+
+
+def test_cross_language_python_to_windows_runner_dry_run(tmp_path: Path) -> None:
+    """Write handoff.ini from Python, execute real Windows .exe via ntrun, read last_run.ini back."""
+    ntrun = REPO_ROOT / "build" / "ntrun"
+    runner_exe = REPO_ROOT / "build" / "ntbridge-win-runner.exe"
+    if not ntrun.is_file() or not runner_exe.is_file():
+        pytest.skip("build artifacts not present")
+
+    hdir = tmp_path / "NTBridge"
+    now = int(time.time())
+    write_handoff(
+        hdir,
+        HandoffPayload(
+            id="apex-legends",
+            name="Apex Legends",
+            launcher="steam",
+            target="steam://rungameid/1172470",
+            watch_process="r5apex_dx12.exe,r5apex.exe",
+            created_at=now,
+            expires_at=now + 300,
+        ),
+    )
+
+    res = subprocess.run(
+        [str(ntrun), str(runner_exe), "--dry-run", "--handoff-dir", str(hdir)],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert res.returncode == 0, f"stdout={res.stdout}\nstderr={res.stderr}"
+    assert "consumed handoff for apex-legends" in res.stdout
+
+    # Handoff MUST be consumed to prevent boot loops!
+    assert not (hdir / "handoff.ini").exists()
+
+    last = read_last_run(hdir)
+    assert last is not None
+    assert last.status == "ok"
+    assert last.id == "apex-legends"
+    assert last.name == "Apex Legends"
+    assert last.exit_code == 0
+
+
+def test_launch_game_rollback_on_bootnext_failure(tmp_path: Path) -> None:
+    esp = tmp_path / "esp"
+    esp.mkdir()
+    cfg = SwitcherConfig(efi_mount=str(esp), windows_boot_id="0002")
+    apex = GameEntry(
+        id="apex-legends",
+        name="Apex Legends",
+        runtime="win-kernel",
+        launcher="steam",
+        target="steam://rungameid/1172470",
+        watch_process="r5apex_dx12.exe,r5apex.exe",
+    )
+
+    def failing_runner(cmd: list[str]) -> subprocess.CompletedProcess[str]:
+        return subprocess.CompletedProcess(cmd, 1, "", "efibootmgr permission denied")
+
+    with pytest.raises(RuntimeError, match="permission denied"):
+        launch_game(apex, cfg, dry_run=False, runner=failing_runner)
+
+    # Stale handoff.ini MUST have been rolled back!
+    assert not (esp / "NTBridge" / "handoff.ini").exists()
+
+
+def test_launch_game_all_runtimes_dry_run(tmp_path: Path) -> None:
+    esp = tmp_path / "esp"
+    esp.mkdir()
+    cfg = SwitcherConfig(efi_mount=str(esp), windows_boot_id="0002")
+
+    apex = GameEntry(id="apex", name="Apex", runtime="win-kernel", launcher="steam", target="steam://rungameid/1172470")
+    r_win = launch_game(apex, cfg, dry_run=True)
+    assert r_win.ok and r_win.boot_id == "0002" and "BootNext=0002" in r_win.message
+    assert not (esp / "NTBridge" / "handoff.ini").exists()
+
+    fh6 = GameEntry(id="fh6", name="FH6", runtime="steam-proton", launcher="steam", target="steam://rungameid/2483190")
+    r_pro = launch_game(fh6, cfg, dry_run=True)
+    assert r_pro.ok and r_pro.commands == [["steam", "steam://rungameid/2483190"]]
+
+    cli_exe = GameEntry(id="tool", name="Tool", runtime="ntrun", launcher="exe", target="/tmp/tool.exe")
+    r_nt = launch_game(cli_exe, cfg, dry_run=True)
+    assert r_nt.ok and r_nt.commands == [["ntrun", "/tmp/tool.exe"]]
+
+    cloud = GameEntry(id="gp", name="Cloud", runtime="xbox-cloud", launcher="uri", target="https://www.xbox.com/play")
+    r_cl = launch_game(cloud, cfg, dry_run=True)
+    assert r_cl.ok and r_cl.commands == [["ntbridge-gamepass"]]
+
+    r_desk = launch_windows_desktop(cfg, dry_run=True)
+    assert r_desk.ok and r_desk.runtime == "win-kernel" and "Windows Desktop" in r_desk.message
+
+
+def test_sync_libraries_linux_steam_and_windows_json(tmp_path: Path) -> None:
+    steam = tmp_path / "Steam"
+    sa = steam / "steamapps"
+    sa.mkdir(parents=True)
+    (sa / "appmanifest_2483190.acf").write_text(
+        '"AppState"\n{\n  "appid" "2483190"\n  "name" "Forza Horizon 6"\n}\n',
+        encoding="utf-8",
+    )
+    (sa / "appmanifest_999999.acf").write_text(
+        '"AppState"\n{\n  "appid" "999999"\n  "name" "Cool Indie Game"\n}\n',
+        encoding="utf-8",
+    )
+    (sa / "appmanifest_1493710.acf").write_text(
+        '"AppState"\n{\n  "appid" "1493710"\n  "name" "Proton Experimental"\n}\n',
+        encoding="utf-8",
+    )
+
+    win_json = tmp_path / "win_library.json"
+    win_json.write_text(
+        json.dumps(
+            {
+                "version": 1,
+                "games": [
+                    {
+                        "id": "steam-1172470",
+                        "name": "Apex Legends",
+                        "launcher": "steam",
+                        "target": "steam://rungameid/1172470",
+                        "source": "windows-steam",
+                        "appid": "1172470",
+                    },
+                    {
+                        "id": "xbox-halo-infinite",
+                        "name": "Halo Infinite",
+                        "launcher": "xbox",
+                        "target": "Microsoft.254428597CFE2_8wekyb3d8bbwe!OlympusRelease",
+                        "source": "windows-xbox",
+                    },
+                    {
+                        "id": "valorant",
+                        "name": "VALORANT",
+                        "launcher": "riot",
+                        "target": "riotclient://launch-product/valorant/live",
+                        "source": "windows-riot",
+                    },
+                ],
+            }
+        ),
+        encoding="utf-8",
+    )
+
+    merged, added, updated = sync_libraries([], win_library_json=win_json, steam_root=steam)
+    by_id = {g.id: g for g in merged}
+    assert added == 5 and updated == 0
+    assert "steam-1493710" not in by_id  # Proton runtime skipped
+    assert by_id["forza-horizon-6"].runtime == "steam-proton"
+    assert by_id["steam-999999"].runtime == "steam-proton"
+    assert by_id["apex-legends"].runtime == "win-kernel"
+    assert "r5apex_dx12.exe" in by_id["apex-legends"].watch_process
+    assert by_id["xbox-halo-infinite"].runtime == "win-kernel"
+    assert by_id["valorant"].runtime == "win-kernel"
+    assert by_id["valorant"].watch_process == "VALORANT-Win64-Shipping.exe"
+
+
+def test_cli_end_to_end(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    esp = tmp_path / "esp"
+    esp.mkdir()
+    lib_path = tmp_path / "library.json"
+    cfg_path = tmp_path / "config.json"
+    cfg = SwitcherConfig(
+        efi_mount=str(esp),
+        windows_boot_id="0002",
+        library_path=str(lib_path),
+        config_path=str(cfg_path),
+    )
+    cfg.save()
+
+    assert cli_main(["--config", str(cfg_path), "doctor"]) == 0
+    doc_out = capsys.readouterr().out
+    assert "=== NTBridge Switcher Doctor ===" in doc_out
+    assert str(esp) in doc_out
+
+    assert cli_main(["--config", str(cfg_path), "list"]) == 0
+    out = capsys.readouterr().out
+    assert "apex-legends" in out
+    assert "forza-horizon-6" in out
+
+    assert cli_main(
+        [
+            "--config", str(cfg_path),
+            "add", "my-game",
+            "--name", "My Game",
+            "--runtime", "win-kernel",
+            "--launcher", "exe",
+            "--target", "C:\\Games\\mygame.exe",
+            "--watch", "mygame.exe",
+        ]
+    ) == 0
+    capsys.readouterr()
+    assert any(g.id == "my-game" for g in load_library(lib_path))
+
+    assert cli_main(["--config", str(cfg_path), "launch", "my-game", "--dry-run"]) == 0
+    assert "BootNext=0002" in capsys.readouterr().out
+
+    assert cli_main(["--config", str(cfg_path), "status"]) == 0
+    assert "Pending handoff: none" in capsys.readouterr().out
+
+    write_handoff(
+        esp / "NTBridge",
+        HandoffPayload(id="my-game", name="My Game", launcher="exe", target="C:\\Games\\mygame.exe"),
+    )
+    assert cli_main(["--config", str(cfg_path), "status"]) == 0
+    assert "Pending handoff: my-game" in capsys.readouterr().out
+
+    assert cli_main(["--config", str(cfg_path), "cancel", "--clear-boot-next", "--dry-run"]) == 0
+    assert "Cleared pending handoff: yes" in capsys.readouterr().out
+
+    assert cli_main(["--config", str(cfg_path), "remove", "my-game"]) == 0
+    assert all(g.id != "my-game" for g in load_library(lib_path))

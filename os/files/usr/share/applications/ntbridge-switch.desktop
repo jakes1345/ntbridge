@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=NTBridge Kernel Switcher
+Comment=Unified Linux + bare-metal Windows console-mode game launcher
+Exec=/usr/bin/ntswitch ui
+Icon=applications-games
+Terminal=true
+Categories=Game;
+Keywords=windows;linux;gaming;kernel;apex;valorant;gamepass;

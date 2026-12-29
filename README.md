@@ -1,74 +1,64 @@
 # NTBridge
 
-Open-source **Windows + Linux hybrid** project combining two layers in one repository:
+Open-source **Windows + Linux hybrid** gaming platform — built to run **every** game from one clean, Linux-first unified library without VM detection, anti-cheat bans, or Windows desktop bloat.
 
-1. **`ntrun` (`src/`)** — A clean-room, from-scratch native **Windows x64 PE32+ loader** for Linux (`MIT` license, zero Wine, zero Proton). It maps Windows `.exe` binaries directly into Linux memory, sets up the Windows `TEB`/`PEB` via the x86-64 `%gs` segment, resolves imports against clean-room `kernel32`, `msvcrt`, `user32`, and `advapi32` implementations, and runs real Windows x64 machine code directly on the CPU.
-2. **NTBridge OS (`os/`)** — A bootable **Fedora Atomic / Universal Blue (`bootc`)** gaming OS image recipe that ships `ntrun`, autoloads mainline Linux `ntsync`, provides instant Steam/Proton + Xbox Cloud Gaming (Game Pass) helpers, includes VFIO/Looking Glass readiness tooling, and keeps `binfmt_misc` opt-in so Steam/Proton is never disturbed.
+## Three Pieces in One Repo
 
-## Quickstart: Build & Run `ntrun`
+1. **Seamless Console-Mode Kernel Switcher (`switcher/` — `ntswitch` + `ntbridge-win-runner.exe`)**
+   - Your daily OS stays **pure Linux** (dev tools, fast desktop, Steam/Proton games like Forza Horizon 6).
+   - **One unified library** (`ntswitch ui` / `ntswitch list`) merges Linux Steam, Windows Steam, native PC **Xbox Game Pass** apps, Riot, Epic, `ntrun`, and Cloud Gaming.
+   - Clicking a Windows-kernel-only game (**Apex Legends**, **VALORANT**, **Fortnite**, **Call of Duty**, **Destiny 2**, native **Game Pass**) writes an atomic one-shot handoff to `<ESP>/NTBridge/handoff.ini`, sets UEFI `BootNext` (`efibootmgr -n`), fast-reboots straight into a stripped **console-mode Windows shell** (no desktop!), tracks the real game process, and reboots **straight back into Linux** when you quit.
+   - Full recovery safety nets: immediate handoff consumption (no boot loops), 5-min TTL, `Left Shift`/`F8` desktop escape hatch, `[D]` desktop key, and automatic `handoff.ini` rollback if `BootNext` fails.
+   - See [docs/KERNEL_SWITCHER.md](docs/KERNEL_SWITCHER.md).
+
+2. **`ntrun` (`src/`) — Clean-Room Native Windows x64 PE Loader**
+   - Runs Windows x64 console `.exe` binaries natively on Linux with **zero Wine and zero Proton** (clean-room `kernel32`, `msvcrt`, `user32`, `advapi32`, `%gs` TEB/PEB, API-set forwarding, real x86-64 JIT execution).
+   - Also used in CI to execute `ntbridge-win-runner.exe --self-test` and `--dry-run` right on Linux!
+
+3. **NTBridge OS (`os/`)**
+   - Bootable **Fedora Atomic / Universal Blue (`bootc`)** gaming OS image recipe shipping `ntswitch`, `ntrun`, `efibootmgr`, `ntsync` autoload, `gamescope`/`mangohud`/`gamemode`, Xbox Cloud Gaming helper, and VFIO readiness tooling.
+
+## Honest Compatibility Matrix
+
+| Game / Workload | How NTBridge Runs It |
+| :--- | :--- |
+| **Apex Legends, VALORANT, Fortnite, CoD, Destiny 2, R6 Siege** | `ntswitch` -> bare-metal console-mode Windows kernel (0% VM detection, 100% genuine kernel) |
+| **Xbox Game Pass (native PC installs)** | `ntswitch` -> bare-metal console-mode Windows kernel (full Gaming Services + Store licensing) |
+| **Forza Horizon 6 & Steam/Proton library** | Instant launch on Linux via Steam + Proton (`ntsync` autoloaded) |
+| **Xbox Game Pass (Cloud)** | Instant on Linux via `ntbridge-gamepass` |
+| **Windows x64 console `.exe` / utilities** | Native Linux execution via `ntrun` (no Wine/Proton) |
+
+## Quickstart: Build & Test Everything
 
 Prerequisites on Ubuntu/Debian:
 
 ```bash
-sudo apt-get install -y build-essential gcc-mingw-w64-x86-64
+sudo apt-get install -y build-essential gcc-mingw-w64-x86-64 file python3-pytest
 ```
 
-Build the loader and run the real Windows x64 test suite:
+Build `ntrun`, `ntbridge-win-runner.exe`, C unit tests, MinGW Windows test `.exe`s, and run **all** test suites (including cross-language Python → Windows `.exe` dry-run handoff via `ntrun`):
 
 ```bash
-make
-make check
+make clean && make check
 ```
 
-Run any supported Windows x64 console `.exe`:
+Try the unified switcher right now (zero reboot required with `--dry-run`):
 
 ```bash
-./build/ntrun path/to/program.exe [args...]
-./build/ntrun --imports path/to/program.exe   # Inspect imported APIs
-./build/ntrun --force-reloc program.exe       # Exercise PE base relocations
-./build/ntrun --info                          # Show kernel, ntsync, DLL/export counts
+NTBRIDGE_EFI_DIR=/tmp/ntbridge-esp PYTHONPATH=switcher/linux python3 -m ntswitch list
+NTBRIDGE_EFI_DIR=/tmp/ntbridge-esp PYTHONPATH=switcher/linux python3 -m ntswitch launch apex-legends --dry-run
+NTBRIDGE_EFI_DIR=/tmp/ntbridge-esp PYTHONPATH=switcher/linux python3 -m ntswitch ui
 ```
-
-## Quickstart: Build NTBridge OS (`os/`)
-
-```bash
-# Build the OCI image
-podman build -f os/Containerfile -t ghcr.io/<your-user>/ntbridge-os:latest .
-
-# Build a bootable ISO or qcow2 image
-./os/scripts/build-iso.sh ghcr.io/<your-user>/ntbridge-os:latest iso
-```
-
-Once booted into NTBridge OS:
-
-- `ujust ntbridge-status` — Show `ntrun`, `binfmt_misc`, and `/dev/ntsync` status.
-- `ujust ntbridge-setup` — Enable Flathub and optionally install Steam, Heroic, ProtonUp-Qt, and Lutris.
-- `ujust ntbridge-gamepass` — Launch Xbox Cloud Gaming (`xbox.com/play`) in fullscreen app mode.
-- `ujust ntbridge-binfmt enable` — Opt in to running `.exe` files directly via `ntrun` through `binfmt_misc`.
-- `ujust ntbridge-vm-check` — Verify VT-x/AMD-V, `/dev/kvm`, IOMMU groups, and GPUs for optional VFIO passthrough.
-
-## Honest Compatibility Matrix
-
-| Workload | `ntrun` (Zero Wine/Proton) | NTBridge OS (Steam/Proton/Cloud/VFIO) |
-| :--- | :--- | :--- |
-| Windows x64 console `.exe` (Win32 / CRT / threads / file I/O / JIT) | Supported (v0.1 baseline) | Supported |
-| Modern AAA games (e.g., Forza Horizon 6 on Steam) | Not yet (needs DX11/12 + full GUI/DLL stack) | Supported via Steam + Proton |
-| Xbox Game Pass (Cloud) | N/A | Supported via `ntbridge-gamepass` |
-| Xbox Game Pass (Local encrypted MSIXVC installs) | Blocked by Microsoft Store DRM / signing | Requires real Windows (e.g., KVM + VFIO VM) |
-| Strict kernel anti-cheat (Vanguard, Ricochet) | Blocked by cryptographic kernel attestation | Requires vendor opt-in or Windows VM/dual-boot |
 
 ## Project Layout
 
+- `switcher/linux/ntswitch/` — Zero-dependency Python 3.12 switcher engine, CLI, and `curses` TUI
+- `switcher/windows/` — Portable C11 `handoff_parser`, native `ntbridge-win-runner.exe` shell, and PowerShell setup/debloat/scanner scripts
+- `switcher/tests/` — Native C parser unit tests + full `pytest` suite
 - `src/` — Clean-room `ntrun` PE64 loader and Win32/CRT DLL implementations
-- `tests/` — Real MinGW-compiled PE32+ Windows x64 test programs and `run_tests.sh`
-- `demos/` — Multi-threaded Win32 game-loop timing benchmark (`bench.exe`)
-- `os/` — Fedora Atomic / Universal Blue `Containerfile`, scripts, and `bootc` ISO builder
-- `docs/` — Architecture, Roadmap, and VFIO/Looking Glass guide
-- `.github/workflows/` — CI for `ntrun` + OS image builds
-
-## Contributing
-
-NTBridge follows strict **clean-room engineering**: all Win32/PE behavior is implemented from Microsoft's public specifications and black-box testing — never copy or decompile proprietary Windows binaries. See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) and [docs/ROADMAP.md](docs/ROADMAP.md).
+- `tests/` & `demos/` — MinGW PE32+ test suite and multi-threaded Win32 benchmark (`bench.exe`)
+- `os/` — Fedora Atomic / Universal Blue `Containerfile`, `ujust` recipes, and ISO builder
+- `docs/` — [KERNEL_SWITCHER.md](docs/KERNEL_SWITCHER.md), [ARCHITECTURE.md](docs/ARCHITECTURE.md), [ROADMAP.md](docs/ROADMAP.md), [VFIO_PASSTHROUGH.md](docs/VFIO_PASSTHROUGH.md)
 
 ## License
 

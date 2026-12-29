@@ -13,7 +13,9 @@ static CRITICAL_SECTION g_cs;
 static SRWLOCK g_srw = SRWLOCK_INIT;
 static CONDITION_VARIABLE g_cv = CONDITION_VARIABLE_INIT;
 static int g_ready = 0;
-static int g_counter = 0;
+static int g_cs_counter = 0;
+static int g_srw_counter = 0;
+static int g_mutex_counter = 0;
 static DWORD g_tls_slot;
 static HANDLE g_mutex;
 static HANDLE g_sem;
@@ -38,17 +40,17 @@ static DWORD WINAPI sync_worker(LPVOID arg)
 
     for (int i = 0; i < 200; i++) {
         EnterCriticalSection(&g_cs);
-        g_counter++;
+        g_cs_counter++;
         LeaveCriticalSection(&g_cs);
 
         AcquireSRWLockExclusive(&g_srw);
-        g_counter++;
+        g_srw_counter++;
         ReleaseSRWLockExclusive(&g_srw);
 
         WaitForSingleObject(g_mutex, INFINITE);
         /* Test recursive acquisition */
         WaitForSingleObject(g_mutex, INFINITE);
-        g_counter++;
+        g_mutex_counter++;
         ReleaseMutex(g_mutex);
         ReleaseMutex(g_mutex);
     }
@@ -146,10 +148,12 @@ int main(void)
         if (ec != 0) { fprintf(stderr, "FAIL: worker %d exit=%lu\n", i, (unsigned long)ec); return 13; }
         CloseHandle(workers[i]);
     }
-    if (g_counter != 4 * 200 * 3) {
-        fprintf(stderr, "FAIL: counter=%d expected=%d\n", g_counter, 4 * 200 * 3);
+    if (g_cs_counter != 800 || g_srw_counter != 800 || g_mutex_counter != 800) {
+        fprintf(stderr, "FAIL: counters cs=%d srw=%d mutex=%d (expected 800 each)\n",
+                g_cs_counter, g_srw_counter, g_mutex_counter);
         return 14;
     }
+    int total = g_cs_counter + g_srw_counter + g_mutex_counter;
     if ((int)(intptr_t)TlsGetValue(g_tls_slot) != 555) {
         fprintf(stderr, "FAIL: main thread TLS corrupted\n");
         return 15;
@@ -172,6 +176,6 @@ int main(void)
     TlsFree(g_tls_slot);
     DeleteCriticalSection(&g_cs);
 
-    printf("[threads] PASS (tid=%lu, counter=%d)\n", (unsigned long)reported_tid, g_counter);
+    printf("[threads] PASS (tid=%lu, counter=%d)\n", (unsigned long)reported_tid, total);
     return 0;
 }
