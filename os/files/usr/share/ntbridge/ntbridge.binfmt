@@ -1,0 +1,3 @@
+# Disabled by default so double-clicking .exe files does not interfere with
+# Steam/Proton. Enable/disable with: ntbridge-binfmt enable | disable
+:ntbridge-pe:M::MZ::/usr/bin/ntrun:

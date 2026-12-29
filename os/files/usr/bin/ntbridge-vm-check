@@ -1,0 +1,40 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+echo "=== NTBridge VFIO / Looking Glass Readiness Check ==="
+echo ""
+
+echo "[1/4] CPU Virtualization:"
+if grep -qE '\b(vmx|svm)\b' /proc/cpuinfo 2>/dev/null; then
+    virt=$(grep -oE '\b(vmx|svm)\b' /proc/cpuinfo | head -1)
+    echo "  OK ($virt detected)"
+else
+    echo "  MISSING (enable Intel VT-x or AMD-V in UEFI/BIOS)"
+fi
+
+echo "[2/4] KVM Device:"
+if [[ -e /dev/kvm ]]; then
+    echo "  OK (/dev/kvm present)"
+else
+    echo "  MISSING (/dev/kvm not available)"
+fi
+
+echo "[3/4] IOMMU Groups:"
+shopt -s nullglob
+groups=(/sys/kernel/iommu_groups/*)
+shopt -u nullglob
+if (( ${#groups[@]} > 0 )); then
+    echo "  OK (${#groups[@]} IOMMU groups found)"
+else
+    echo "  MISSING (add intel_iommu=on or amd_iommu=on iommu=pt to kernel args)"
+fi
+
+echo "[4/4] GPUs (lspci):"
+if command -v lspci >/dev/null 2>&1; then
+    lspci -nn | grep -iE 'vga|3d controller|display' | sed 's/^/  /' || echo "  (none detected)"
+else
+    echo "  lspci not installed (install pciutils)"
+fi
+
+echo ""
+echo "See docs/VFIO_PASSTHROUGH.md for configuring a stripped Windows VM + Looking Glass."

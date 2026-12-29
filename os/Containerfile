@@ -1,0 +1,38 @@
+# NTBridge OS - Fedora Atomic / Universal Blue gaming image
+# Combines instant Steam/Proton + ntsync + Xbox Cloud Gaming with the
+# clean-room NTBridge native Windows x64 PE loader (`ntrun`).
+#
+# Build: podman build -f os/Containerfile -t ghcr.io/<owner>/ntbridge-os:latest .
+
+FROM ghcr.io/ublue-os/kinoite-main:latest AS builder
+
+COPY src /src/src
+RUN dnf install -y gcc make glibc-devel && \
+    gcc -O2 -Wall -Wextra -Wno-unused-parameter -std=gnu11 \
+        -o /tmp/ntrun /src/src/*.c -lpthread -lm && \
+    strip /tmp/ntrun && \
+    dnf clean all
+
+FROM ghcr.io/ublue-os/kinoite-main:latest
+
+COPY --from=builder /tmp/ntrun /usr/bin/ntrun
+COPY os/files/ /
+
+# Gaming, Vulkan, and container helper tools available in Fedora repos.
+# Steam, Heroic, ProtonUp-Qt, and Lutris are installed via `ntbridge-setup`
+# (Flathub) so the base image stays cleanly buildable without third-party
+# RPM Fusion key friction.
+RUN dnf install -y \
+        gamescope \
+        mangohud \
+        gamemode \
+        vulkan-tools \
+        pciutils \
+        distrobox && \
+    dnf clean all && \
+    chmod 0755 /usr/bin/ntrun /usr/bin/ntbridge-* && \
+    mkdir -p /usr/share/ublue-os/just && \
+    if [ -f /usr/share/ntbridge/Justfile ]; then \
+        ln -sf /usr/share/ntbridge/Justfile /usr/share/ublue-os/just/90-ntbridge.just; \
+    fi && \
+    ostree container commit

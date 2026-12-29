@@ -1,0 +1,18 @@
+# NTBridge ujust recipes
+
+ntbridge-status:
+    ntrun --info
+    ntbridge-binfmt status
+    @if [ -e /dev/ntsync ]; then echo "ntsync: active"; else echo "ntsync: unavailable"; fi
+
+ntbridge-setup:
+    ntbridge-setup
+
+ntbridge-binfmt action="status":
+    sudo ntbridge-binfmt {{action}}
+
+ntbridge-gamepass:
+    ntbridge-gamepass
+
+ntbridge-vm-check:
+    ntbridge-vm-check

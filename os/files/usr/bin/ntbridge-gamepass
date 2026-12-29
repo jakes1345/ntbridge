@@ -1,0 +1,29 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+URL="https://www.xbox.com/play"
+
+for browser in microsoft-edge chromium chromium-browser google-chrome brave-browser; do
+    if command -v "$browser" >/dev/null 2>&1; then
+        exec "$browser" --app="$URL" --start-fullscreen --enable-gamepad-extensions "$@"
+    fi
+done
+
+if command -v flatpak >/dev/null 2>&1; then
+    for app in com.microsoft.Edge org.chromium.Chromium com.google.Chrome com.brave.Browser; do
+        if flatpak info "$app" >/dev/null 2>&1; then
+            exec flatpak run "$app" --app="$URL" --start-fullscreen "$@"
+        fi
+    done
+fi
+
+if command -v firefox >/dev/null 2>&1; then
+    exec firefox --new-window "$URL" "$@"
+fi
+
+if command -v xdg-open >/dev/null 2>&1; then
+    exec xdg-open "$URL"
+fi
+
+echo "error: no supported browser found for Xbox Cloud Gaming ($URL)" >&2
+exit 1

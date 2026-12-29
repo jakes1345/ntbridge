@@ -1,0 +1,51 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+echo "=== NTBridge Gaming Setup ==="
+echo ""
+
+if command -v ntrun >/dev/null 2>&1; then
+    ntrun --info
+else
+    echo "warning: ntrun not found on PATH"
+fi
+echo ""
+
+if [[ -e /dev/ntsync ]]; then
+    echo "[ok] /dev/ntsync is active"
+else
+    echo "[info] /dev/ntsync not present (requires Linux kernel 6.14+ with ntsync module)"
+fi
+
+if ! command -v flatpak >/dev/null 2>&1; then
+    echo "flatpak not installed; skipping app installation."
+    exit 0
+fi
+
+echo ""
+echo "Configuring Flathub remote..."
+flatpak remote-add --if-not-exists --user flathub https://dl.flathub.org/repo/flathub.flatpakrepo
+
+apps=(
+    com.valvesoftware.Steam
+    com.heroicgameslauncher.hgl
+    net.davidotek.pupgui2
+    net.lutris.Lutris
+)
+
+if [[ "${1:-}" == "--yes" || "${1:-}" == "-y" ]]; then
+    reply="y"
+else
+    read -r -p "Install Steam, Heroic, ProtonUp-Qt, and Lutris via Flathub? [y/N] " reply
+fi
+
+if [[ "$reply" =~ ^[Yy]$ ]]; then
+    flatpak install --user -y flathub "${apps[@]}"
+else
+    echo "Skipped Flatpak installs. Re-run with 'ntbridge-setup --yes' anytime."
+fi
+
+echo ""
+echo "Xbox Game Pass (Cloud): launch 'Xbox Game Pass (Cloud)' or run: ntbridge-gamepass"
+echo "Optional PE binfmt handler: sudo ntbridge-binfmt enable"
+echo "Optional VFIO check: ntbridge-vm-check"

@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=Xbox Game Pass (Cloud)
+Comment=Play Xbox Game Pass titles via Xbox Cloud Gaming
+Exec=/usr/bin/ntbridge-gamepass
+Icon=applications-games
+Terminal=false
+Categories=Game;
+Keywords=xbox;gamepass;cloud;gaming;

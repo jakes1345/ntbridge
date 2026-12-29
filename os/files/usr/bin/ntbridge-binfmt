@@ -1,0 +1,51 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+BINFMT_DIR="/proc/sys/fs/binfmt_misc"
+ENTRY="${BINFMT_DIR}/ntbridge-pe"
+RULE=':ntbridge-pe:M::MZ::/usr/bin/ntrun:'
+
+usage() {
+    echo "usage: ntbridge-binfmt <status|enable|disable>"
+    exit 2
+}
+
+cmd="${1:-status}"
+
+case "$cmd" in
+    status)
+        if [[ -e "$ENTRY" ]]; then
+            echo "ntbridge-pe binfmt_misc: ENABLED"
+            cat "$ENTRY"
+        else
+            echo "ntbridge-pe binfmt_misc: DISABLED (Steam/Proton unaffected)"
+        fi
+        ;;
+    enable)
+        if [[ ! -w "${BINFMT_DIR}/register" ]]; then
+            echo "error: run with sudo to register binfmt_misc" >&2
+            exit 1
+        fi
+        if [[ -e "$ENTRY" ]]; then
+            echo "ntbridge-pe is already enabled."
+            exit 0
+        fi
+        printf '%s\n' "$RULE" > "${BINFMT_DIR}/register"
+        echo "Enabled: Windows .exe files will now invoke /usr/bin/ntrun directly."
+        ;;
+    disable)
+        if [[ ! -e "$ENTRY" ]]; then
+            echo "ntbridge-pe is already disabled."
+            exit 0
+        fi
+        if [[ ! -w "$ENTRY" ]]; then
+            echo "error: run with sudo to unregister binfmt_misc" >&2
+            exit 1
+        fi
+        echo -1 > "$ENTRY"
+        echo "Disabled: removed ntbridge-pe binfmt_misc handler."
+        ;;
+    *)
+        usage
+        ;;
+esac

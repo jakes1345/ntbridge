@@ -1,0 +1,24 @@
+name: CI
+
+on:
+  push:
+    branches: [ main ]
+  pull_request:
+    branches: [ main ]
+
+jobs:
+  build-and-test:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install build and MinGW cross-compile toolchain
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y build-essential gcc-mingw-w64-x86-64 file
+
+      - name: Build ntrun and run Windows x64 test suite
+        run: make clean && make check
+
+      - name: Syntax-check shell scripts
+        run: bash -n tests/run_tests.sh os/scripts/build-iso.sh os/files/usr/bin/ntbridge-*
