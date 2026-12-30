@@ -1,5 +1,6 @@
 # NTBridge - Auto-discover installed Windows games (Steam, Xbox/Game Pass,
-# Riot, Epic) and export them to <ESP>\NTBridge\win_library.json for `ntswitch sync`.
+# Riot, Epic, Battlestate Games Launcher, Rockstar Games Launcher) and export
+# them to <ESP>\NTBridge\win_library.json for `ntswitch sync`.
 param(
     [string]$OutPath = ""
 )
@@ -96,6 +97,98 @@ if (Test-Path $epicDir) {
                 })
             }
         } catch {}
+    }
+}
+
+# 5. Battlestate Games Launcher (Escape from Tarkov bought outside Steam).
+#    A Steam copy (appid 3932890) is already listed above and launches through Steam.
+$uninstallEntries = @()
+foreach ($root in @(
+        "HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall",
+        "HKLM:\SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall",
+        "HKCU:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall")) {
+    if (Test-Path $root) {
+        $uninstallEntries += Get-ChildItem -Path $root -ErrorAction SilentlyContinue |
+            ForEach-Object { Get-ItemProperty -Path $_.PSPath -ErrorAction SilentlyContinue }
+    }
+}
+
+if (-not ($games | Where-Object { $_.appid -eq "3932890" })) {
+    $bsgCandidates = @()
+    foreach ($e in $uninstallEntries) {
+        if ($e.DisplayName -like "Battlestate Games Launcher*" -and $e.InstallLocation) {
+            $bsgCandidates += (Join-Path $e.InstallLocation "BsgLauncher.exe")
+        }
+    }
+    $bsgCandidates += "C:\Battlestate Games\BsgLauncher\BsgLauncher.exe"
+    if ($env:ProgramFiles) { $bsgCandidates += (Join-Path $env:ProgramFiles "BsgLauncher\BsgLauncher.exe") }
+    $bsgExe = $bsgCandidates | Where-Object { Test-Path $_ } | Select-Object -First 1
+    if ($bsgExe) {
+        $games.Add([PSCustomObject]@{
+            id            = "escape-from-tarkov"
+            name          = "Escape from Tarkov"
+            launcher      = "exe"
+            target        = $bsgExe
+            workdir       = (Split-Path -Parent $bsgExe)
+            watch_process = "EscapeFromTarkov.exe,EscapeFromTarkovArena.exe"
+            source        = "windows-bsg"
+        })
+    }
+}
+
+# 6. Rockstar Games Launcher copies of GTA V. Steam and Epic copies are listed
+#    above; Rockstar records those under InstallFolderSteam / InstallFolderEpic,
+#    so only the plain InstallFolder value is read here.
+$rockstarLauncher = ""
+$gtaFolders = New-Object System.Collections.Generic.HashSet[string] ([StringComparer]::OrdinalIgnoreCase)
+foreach ($root in @("HKLM:\SOFTWARE\WOW6432Node\Rockstar Games", "HKLM:\SOFTWARE\Rockstar Games")) {
+    if (-not (Test-Path $root)) { continue }
+    Get-ChildItem -Path $root -ErrorAction SilentlyContinue | ForEach-Object {
+        $folder = (Get-ItemProperty -Path $_.PSPath -ErrorAction SilentlyContinue).InstallFolder
+        if (-not $folder) { return }
+        if ($_.PSChildName -eq "Launcher") {
+            $exe = Join-Path $folder "Launcher.exe"
+            if (Test-Path $exe) { $rockstarLauncher = $exe }
+        } else {
+            [void]$gtaFolders.Add($folder.TrimEnd('\'))
+        }
+    }
+}
+
+$gtaEditions = @(
+    @{ exe = "GTA5_Enhanced.exe"; id = "gta-v-enhanced"; name = "Grand Theft Auto V Enhanced"; appid = "3240220" },
+    @{ exe = "GTA5.exe";          id = "gta-v-legacy";   name = "Grand Theft Auto V Legacy";   appid = "271590" }
+)
+foreach ($folder in $gtaFolders) {
+    foreach ($ed in $gtaEditions) {
+        if (-not (Test-Path (Join-Path $folder $ed.exe))) { continue }
+        $enhanced = ($ed.id -eq "gta-v-enhanced")
+        $already = $games | Where-Object {
+            $_.id -eq $ed.id -or $_.appid -eq $ed.appid -or
+            ($_.source -eq "windows-epic" -and $_.name -like "Grand Theft Auto V*" -and (($_.name -like "*Enhanced*") -eq $enhanced))
+        }
+        if ($already) { continue }
+
+        $playExe = Join-Path $folder "PlayGTAV.exe"
+        if (Test-Path $playExe) {
+            $target = $playExe
+            $launchArgs = ""
+        } elseif ($rockstarLauncher) {
+            $target = $rockstarLauncher
+            $launchArgs = "-launchTitleInFolder `"$folder`""
+        } else {
+            continue
+        }
+        $games.Add([PSCustomObject]@{
+            id            = $ed.id
+            name          = $ed.name
+            launcher      = "exe"
+            target        = $target
+            args          = $launchArgs
+            workdir       = $folder
+            watch_process = $ed.exe
+            source        = "windows-rockstar"
+        })
     }
 }
 

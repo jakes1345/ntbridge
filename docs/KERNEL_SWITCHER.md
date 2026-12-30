@@ -1,6 +1,6 @@
 # Seamless Console-Mode Kernel Switcher (`ntswitch`)
 
-`ntswitch` lets you live in **Linux** as your daily OS while seamlessly launching **Windows-kernel-only games** (Apex Legends, VALORANT, Fortnite, Call of Duty, Destiny 2, and native PC Game Pass installs) on a **genuine, bare-metal, console-mode Windows partition** — zero desktop bloat, zero VM detection, zero anti-cheat ban risk — and rebooting **straight back into Linux** the second you quit.
+`ntswitch` lets you live in **Linux** as your daily OS while seamlessly launching **Windows-kernel-only games** (Apex Legends, Escape from Tarkov, GTA Online, VALORANT, Fortnite, Call of Duty, Destiny 2, and native PC Game Pass installs) on a **genuine, bare-metal, console-mode Windows partition** — zero desktop bloat, zero VM detection, zero anti-cheat ban risk — and rebooting **straight back into Linux** the second you quit.
 
 ## How It Works
 
@@ -49,10 +49,15 @@ Keep a small, clean Windows 10/11 (or LTSC) partition alongside Linux. Normal Wi
    ```powershell
    .\debloat-console.ps1
    ```
-4. Export your installed Windows Steam, Xbox Game Pass, Riot, and Epic games to `<ESP>\NTBridge\win_library.json`:
+4. Export your installed Windows Steam, Xbox Game Pass, Riot, Epic, Battlestate Games Launcher (Escape from Tarkov), and Rockstar Games Launcher (GTA V) games to `<ESP>\NTBridge\win_library.json`:
    ```powershell
    .\scan-games.ps1
    ```
+
+### Launcher-specific notes
+
+- **Escape from Tarkov:** a copy bought from Battlestate Games opens the BSG Launcher, and you press **Play** there; a Steam copy launches through Steam. Either way the runner tracks `EscapeFromTarkov.exe` (and Arena) and waits up to 15 minutes for it to appear, so launcher updates don't trip the timeout.
+- **GTA V (Enhanced and Legacy):** GTA Online needs BattlEye on a real Windows kernel, so both editions route to Windows. If the game is also installed in Linux Steam, `ntswitch sync` adds a separate **Story Mode** entry that launches on Linux through Proton with no reboot.
 
 ## 3. Linux Usage (`ntswitch`)
 
