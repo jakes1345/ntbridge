@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=NTBridge First-Boot Setup
+Comment=Runs the NTBridge Setup Wizard once after initial user login
+Exec=/usr/bin/ntbridge-oobe --first-boot
+Icon=preferences-system
+Terminal=false
+X-GNOME-Autostart-enabled=true
+OnlyShowIn=KDE;GNOME;XFCE;LXQt;

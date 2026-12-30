@@ -24,12 +24,23 @@ Windows Console-Mode Runner (`ntbridge-win-runner.exe` as Shell)
         └─ 6. 5s cancelable countdown -> reboots back into Linux (BootNext was one-shot!)
 ```
 
-## 1. One-Time Windows Partition Setup
+## 1. Normal Login & First-Boot Setup Wizard (OOBE)
 
-Keep a small, clean Windows 10/11 (or LTSC) partition alongside Linux. Make sure **Secure Boot / TPM / Windows Defender** stay configured for whatever anti-cheat titles you play.
+When you install NTBridge OS from a `bootc` ISO, the installer sets up your normal Linux username, password, timezone, and disk layout. On boot:
 
-1. Build or download `build/ntbridge-win-runner.exe` and copy it plus `switcher/windows/scripts/*.ps1` onto your Windows partition (or USB).
-2. Open **Administrator PowerShell** on Windows and run:
+1. **Normal SDDM Login Screen:** Enter your username and password as usual (auto-login is disabled by default). You can choose between **Plasma (Wayland)** (full desktop) or **NTBridge Gaming Mode** (fullscreen Gamescope launcher).
+2. **Automatic First-Boot Setup Wizard (`ntbridge-oobe`):** Pops up once after your first login (or anytime via `ntswitch setup` / Applications menu) to:
+   - Inspect your GPU, kernel, `/dev/ntsync`, EFI partition, and Windows Boot Manager UEFI entry
+   - Confirm normal login settings & switcher countdown/TTL timing
+   - Install Steam, Heroic, ProtonUp-Qt, and Lutris via Flathub
+   - Export the **Windows Setup Kit** (`ntswitch export-kit ~/NTBridge-Windows-Kit`) containing `ntbridge-win-runner.exe` + all PowerShell setup scripts
+
+## 2. One-Time Windows Partition Setup
+
+Keep a small, clean Windows 10/11 (or LTSC) partition alongside Linux. Normal Windows login (password / PIN / Windows Hello) is preserved, and Secure Boot / TPM / Windows Defender stay intact for anti-cheat titles.
+
+1. Copy the exported **Windows Setup Kit** (`ntbridge-win-runner.exe` + `*.ps1`) onto your Windows partition or a USB drive.
+2. Sign into Windows normally, open an **Administrator PowerShell** in that folder, and run:
    ```powershell
    .\install-runner.ps1
    ```
@@ -43,9 +54,12 @@ Keep a small, clean Windows 10/11 (or LTSC) partition alongside Linux. Make sure
    .\scan-games.ps1
    ```
 
-## 2. Linux Usage (`ntswitch`)
+## 3. Linux Usage (`ntswitch`)
 
 ```bash
+ntswitch setup                          # Open First-Boot Setup Wizard (GUI or CLI)
+ntswitch gui                            # Open dark-mode Desktop Game Launcher
+ntswitch ui                             # Open interactive Big-Picture terminal UI
 ntswitch doctor                         # Check ESP, UEFI BootNext, Windows Boot Manager, ntsync
 ntswitch sync                           # Merge Linux Steam + Windows win_library.json
 ntswitch list                           # List unified game library
@@ -54,7 +68,7 @@ ntswitch launch apex-legends            # Write handoff, set one-shot BootNext, 
 ntswitch status                         # Show pending handoff and last Windows run result
 ntswitch cancel --clear-boot-next       # Abort a pending switch before rebooting
 ntswitch desktop                        # Reboot once into normal full Windows Desktop
-ntswitch ui                             # Open interactive Big-Picture-style terminal UI
+ntswitch export-kit ~/NTBridge-Win-Kit  # Export Windows runner + PowerShell scripts
 ```
 
 ## Safety Nets & Recovery

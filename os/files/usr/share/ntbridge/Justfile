@@ -6,8 +6,17 @@ ntbridge-status:
     ntswitch doctor
     @if [ -e /dev/ntsync ]; then echo "ntsync: active"; else echo "ntsync: unavailable"; fi
 
+ntbridge-gui:
+    ntswitch gui
+
 ntbridge-switch:
     ntswitch ui
+
+ntbridge-oobe:
+    ntbridge-oobe
+
+ntbridge-export-kit dest="~/NTBridge-Windows-Kit":
+    ntswitch export-kit {{dest}}
 
 ntbridge-doctor:
     ntswitch doctor

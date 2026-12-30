@@ -13,10 +13,12 @@ from .efi import (
     handoff_dir_for_esp,
     read_efi_state,
 )
+from .gui import run_gui
 from .handoff import clear_handoff, read_handoff, read_last_run
 from .launcher import launch_game, launch_windows_desktop
 from .library import load_library, save_library, sync_libraries
 from .models import GameEntry, SwitcherConfig, VALID_RUNTIMES
+from .oobe import export_windows_kit, run_oobe
 from .tui import run_tui
 
 
@@ -171,6 +173,22 @@ def _cmd_cancel(config: SwitcherConfig, args: argparse.Namespace) -> int:
     return 0
 
 
+def _cmd_setup(config: SwitcherConfig, args: argparse.Namespace) -> int:
+    return run_oobe(
+        config,
+        force_cli=args.cli,
+        first_boot_only=args.first_boot,
+        non_interactive=args.non_interactive,
+    )
+
+
+def _cmd_export_kit(_config: SwitcherConfig, args: argparse.Namespace) -> int:
+    dest = Path(args.dest).expanduser()
+    files = export_windows_kit(dest)
+    print(f"Exported {len(files)} file(s) to {dest}: {', '.join(files)}")
+    return 0
+
+
 def build_parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(
         prog="ntswitch",
@@ -214,6 +232,15 @@ def build_parser() -> argparse.ArgumentParser:
     pc.add_argument("--clear-boot-next", action="store_true")
     pc.add_argument("--dry-run", action="store_true")
 
+    po = sub.add_parser("setup", help="Run NTBridge First-Boot Setup Wizard (GUI or CLI)")
+    po.add_argument("--cli", action="store_true", help="Force terminal setup instead of GUI")
+    po.add_argument("--first-boot", action="store_true", help="Exit immediately if already completed")
+    po.add_argument("--non-interactive", action="store_true", help="Accept detected defaults without prompting")
+
+    pe = sub.add_parser("export-kit", help="Export Windows runner + PowerShell setup scripts to a folder")
+    pe.add_argument("dest", nargs="?", default=str(Path.home() / "NTBridge-Windows-Kit"))
+
+    sub.add_parser("gui", help="Open dark-mode desktop GUI game launcher")
     sub.add_parser("ui", help="Open interactive Big-Picture-style terminal UI")
     return p
 
@@ -234,6 +261,9 @@ def main(argv: list[str] | None = None) -> int:
         "desktop": _cmd_desktop,
         "status": _cmd_status,
         "cancel": _cmd_cancel,
+        "setup": _cmd_setup,
+        "export-kit": _cmd_export_kit,
+        "gui": lambda cfg, _a: run_gui(cfg),
         "ui": lambda cfg, _a: run_tui(cfg),
     }
     return handlers[cmd](config, args)

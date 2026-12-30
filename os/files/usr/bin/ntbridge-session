@@ -1,0 +1,12 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+# Runs after the user logs in normally at the SDDM login screen and selects
+# "NTBridge Gaming Mode". On first login, shows the Setup Wizard first.
+/usr/bin/ntbridge-oobe --first-boot || true
+
+if command -v gamescope >/dev/null 2>&1; then
+    exec gamescope -e -- /usr/bin/ntswitch gui
+fi
+
+exec /usr/bin/ntswitch gui

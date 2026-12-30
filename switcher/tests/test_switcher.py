@@ -315,3 +315,68 @@ def test_cli_end_to_end(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> N
 
     assert cli_main(["--config", str(cfg_path), "remove", "my-game"]) == 0
     assert all(g.id != "my-game" for g in load_library(lib_path))
+
+
+def test_oobe_first_boot_setup_and_windows_kit_export(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    from ntswitch.oobe import OobeChoices, apply_oobe_choices, export_windows_kit, is_oobe_done
+
+    esp = tmp_path / "esp"
+    esp.mkdir()
+    kit_dir = tmp_path / "win-kit"
+    cfg_path = tmp_path / "cfg" / "config.json"
+    lib_path = tmp_path / "cfg" / "library.json"
+    cfg = SwitcherConfig(efi_mount=str(esp), library_path=str(lib_path), config_path=str(cfg_path))
+
+    assert is_oobe_done(cfg) is False
+
+    ran_cmds: list[list[str]] = []
+
+    def fake_flatpak(cmd: list[str]) -> subprocess.CompletedProcess[str]:
+        ran_cmds.append(cmd)
+        return subprocess.CompletedProcess(cmd, 0, "", "")
+
+    summary = apply_oobe_choices(
+        cfg,
+        OobeChoices(
+            efi_mount=str(esp),
+            windows_boot_id="0002",
+            countdown_sec=7,
+            handoff_ttl_sec=600,
+            install_flatpaks=["com.valvesoftware.Steam"],
+            export_kit_dir=str(kit_dir),
+            run_sync=True,
+            normal_login_only=True,
+        ),
+        install_runner=fake_flatpak,
+    )
+
+    assert is_oobe_done(cfg) is True
+    assert Path(str(summary["config_path"])).is_file()
+    assert Path(str(summary["library_path"])).is_file()
+    assert "install-runner.ps1" in summary["exported"]
+    assert "README-WINDOWS.txt" in summary["exported"]
+    assert (kit_dir / "install-runner.ps1").is_file()
+    assert (kit_dir / "debloat-console.ps1").is_file()
+    assert (kit_dir / "scan-games.ps1").is_file()
+    assert (kit_dir / "ntbridge-win-runner.exe").is_file()
+    assert summary["installed_apps"] == ["com.valvesoftware.Steam"]
+    assert any("com.valvesoftware.Steam" in c for c in ran_cmds)
+
+    reloaded = SwitcherConfig.load(cfg_path)
+    assert reloaded.windows_boot_id == "0002"
+    assert reloaded.countdown_sec == 7
+    assert reloaded.handoff_ttl_sec == 600
+
+    # --first-boot must exit cleanly with no output once oobe_done exists
+    assert cli_main(["--config", str(cfg_path), "setup", "--first-boot", "--cli", "--non-interactive"]) == 0
+    assert capsys.readouterr().out == ""
+
+    # export-kit CLI command works standalone
+    kit2 = tmp_path / "win-kit-cli"
+    assert cli_main(["--config", str(cfg_path), "export-kit", str(kit2)]) == 0
+    assert "Exported" in capsys.readouterr().out
+    assert (kit2 / "README-WINDOWS.txt").is_file()
+    assert len(export_windows_kit(kit2)) >= 5
+

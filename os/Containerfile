@@ -1,22 +1,29 @@
 # NTBridge OS - Fedora Atomic / Universal Blue gaming image
-# Combines the Seamless Console-Mode Kernel Switcher (`ntswitch`),
-# instant Steam/Proton + ntsync + Xbox Cloud Gaming, and the clean-room
-# NTBridge native Windows x64 PE loader (`ntrun`).
+# Features normal SDDM password login (Plasma + NTBridge Gaming Mode session),
+# First-Boot Setup Wizard (OOBE), dark-mode GUI launcher (`ntswitch gui`),
+# Seamless Console-Mode Kernel Switcher (`ntswitch`), `ntsync` autoload,
+# Xbox Cloud Gaming, and the clean-room native PE64 loader (`ntrun`).
 #
 # Build: podman build -f os/Containerfile -t ghcr.io/<owner>/ntbridge-os:latest .
 
-FROM ghcr.io/ublue-os/kinoite-main:latest AS builder
+FROM fedora:41 AS builder
 
 COPY src /src/src
-RUN dnf install -y gcc make glibc-devel && \
+COPY switcher/windows /src/switcher/windows
+RUN dnf install -y gcc mingw64-gcc glibc-devel && \
     gcc -O2 -Wall -Wextra -Wno-unused-parameter -std=gnu11 \
         -o /tmp/ntrun /src/src/*.c -lpthread -lm && \
     strip /tmp/ntrun && \
+    x86_64-w64-mingw32-gcc -O2 -Wall -Wextra -Wno-unused-parameter \
+        -o /tmp/ntbridge-win-runner.exe \
+        /src/switcher/windows/runner.c /src/switcher/windows/handoff_parser.c \
+        -lkernel32 -luser32 -ladvapi32 -lshell32 && \
     dnf clean all
 
 FROM ghcr.io/ublue-os/kinoite-main:latest
 
 COPY --from=builder /tmp/ntrun /usr/bin/ntrun
+COPY --from=builder /tmp/ntbridge-win-runner.exe /usr/share/ntbridge/ntbridge-win-runner.exe
 COPY os/files/ /
 COPY switcher/linux/ntswitch /usr/lib/ntbridge/ntswitch
 COPY switcher/windows/scripts/ /usr/share/ntbridge/windows-scripts/
@@ -24,6 +31,7 @@ COPY switcher/windows/scripts/ /usr/share/ntbridge/windows-scripts/
 RUN dnf install -y \
         efibootmgr \
         python3 \
+        python3-tkinter \
         gamescope \
         mangohud \
         gamemode \

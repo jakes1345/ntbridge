@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=NTBridge Setup Wizard
+Comment=Configure gaming apps, login preferences, and Windows kernel switcher pairing
+Exec=/usr/bin/ntbridge-oobe
+Icon=preferences-system
+Terminal=false
+Categories=System;Settings;Game;
+Keywords=setup;oobe;windows;linux;gaming;ntbridge;

@@ -5,9 +5,10 @@ Open-source **Windows + Linux hybrid** gaming platform — built to run **every*
 ## Three Pieces in One Repo
 
 1. **Seamless Console-Mode Kernel Switcher (`switcher/` — `ntswitch` + `ntbridge-win-runner.exe`)**
-   - Your daily OS stays **pure Linux** (dev tools, fast desktop, Steam/Proton games like Forza Horizon 6).
-   - **One unified library** (`ntswitch ui` / `ntswitch list`) merges Linux Steam, Windows Steam, native PC **Xbox Game Pass** apps, Riot, Epic, `ntrun`, and Cloud Gaming.
-   - Clicking a Windows-kernel-only game (**Apex Legends**, **VALORANT**, **Fortnite**, **Call of Duty**, **Destiny 2**, native **Game Pass**) writes an atomic one-shot handoff to `<ESP>/NTBridge/handoff.ini`, sets UEFI `BootNext` (`efibootmgr -n`), fast-reboots straight into a stripped **console-mode Windows shell** (no desktop!), tracks the real game process, and reboots **straight back into Linux** when you quit.
+   - Your daily OS stays **pure Linux** with **normal username & password login** (SDDM on Linux + standard sign-in on Windows — no forced auto-login).
+   - **First-Boot Setup Wizard (OOBE)** (`ntswitch setup` / `ntbridge-oobe`) pops up automatically on first login to check hardware, pick gaming stores (Steam, Heroic, ProtonUp-Qt, Lutris, Xbox Cloud), pair your Windows UEFI partition, and 1-click export your **Windows Setup Kit**.
+   - **One unified library** (`ntswitch gui` desktop app or `ntswitch ui` terminal UI) merges Linux Steam, Windows Steam, native PC **Xbox Game Pass** apps, Riot, Epic, `ntrun`, and Cloud Gaming.
+   - Clicking a Windows-kernel-only game (**Apex Legends**, **VALORANT**, **Fortnite**, **Call of Duty**, **Destiny 2**, native **Game Pass**) writes an atomic one-shot handoff to `<ESP>/NTBridge/handoff.ini`, sets UEFI `BootNext` (`efibootmgr -n`), fast-reboots straight into a stripped **console-mode Windows shell** (no desktop bloat!), tracks the real game process, and reboots **straight back into Linux** when you quit.
    - Full recovery safety nets: immediate handoff consumption (no boot loops), 5-min TTL, `Left Shift`/`F8` desktop escape hatch, `[D]` desktop key, and automatic `handoff.ini` rollback if `BootNext` fails.
    - See [docs/KERNEL_SWITCHER.md](docs/KERNEL_SWITCHER.md).
 
@@ -16,7 +17,7 @@ Open-source **Windows + Linux hybrid** gaming platform — built to run **every*
    - Also used in CI to execute `ntbridge-win-runner.exe --self-test` and `--dry-run` right on Linux!
 
 3. **NTBridge OS (`os/`)**
-   - Bootable **Fedora Atomic / Universal Blue (`bootc`)** gaming OS image recipe shipping `ntswitch`, `ntrun`, `efibootmgr`, `ntsync` autoload, `gamescope`/`mangohud`/`gamemode`, Xbox Cloud Gaming helper, and VFIO readiness tooling.
+   - Bootable **Fedora Atomic / Universal Blue (`bootc`)** gaming OS image shipping normal **SDDM password login** with a choice of **Plasma (Wayland)** or **NTBridge Gaming Mode** (Gamescope) sessions, automatic **First-Boot Setup Wizard**, `ntswitch` (GUI/TUI/CLI), `ntrun`, `efibootmgr`, `ntsync` autoload, Xbox Cloud Gaming helper, and VFIO readiness tooling.
 
 ## Honest Compatibility Matrix
 

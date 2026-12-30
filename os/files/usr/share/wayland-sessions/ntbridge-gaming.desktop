@@ -1,0 +1,6 @@
+[Desktop Entry]
+Name=NTBridge Gaming Mode
+Comment=Sign in directly to the NTBridge Unified Game Launcher (Gamescope)
+Exec=/usr/bin/ntbridge-session
+Type=Application
+DesktopNames=NTBridge
