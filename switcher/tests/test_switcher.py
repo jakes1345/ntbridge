@@ -499,3 +499,225 @@ def test_linux_gamepad_event_decoder_and_poller(tmp_path: Path) -> None:
 
 
 
+
+
+def test_tarkov_and_gta_presets_scan_import_and_handoff(tmp_path: Path) -> None:
+    seeded = {g.id: g for g in load_library(tmp_path / "missing.json")}
+    for gid in ("escape-from-tarkov", "gta-v-enhanced", "gta-v-legacy"):
+        assert seeded[gid].runtime == "win-kernel"
+        assert seeded[gid].source == "preset"
+    assert seeded["escape-from-tarkov"].launcher == "exe"
+    assert seeded["escape-from-tarkov"].target.endswith("BsgLauncher.exe")
+    assert seeded["escape-from-tarkov"].launch_timeout_sec == 900
+
+    # GTA V installed in Linux Steam only serves Story Mode (no BattlEye under Proton).
+    steam = tmp_path / "Steam"
+    sa = steam / "steamapps"
+    sa.mkdir(parents=True)
+    (sa / "appmanifest_3240220.acf").write_text(
+        '"AppState"\n{\n  "appid" "3240220"\n  "name" "Grand Theft Auto V Enhanced"\n}\n',
+        encoding="utf-8",
+    )
+
+    rockstar_dir = r"D:\Games\Grand Theft Auto V"
+    win_json = tmp_path / "win_library.json"
+    win_json.write_text(
+        json.dumps(
+            {
+                "version": 1,
+                "games": [
+                    {
+                        "id": "escape-from-tarkov",
+                        "name": "Escape from Tarkov",
+                        "launcher": "exe",
+                        "target": r"E:\BSG\BsgLauncher\BsgLauncher.exe",
+                        "workdir": r"E:\BSG\BsgLauncher",
+                        "watch_process": "EscapeFromTarkov.exe,EscapeFromTarkovArena.exe",
+                        "source": "windows-bsg",
+                    },
+                    {
+                        "id": "gta-v-legacy",
+                        "name": "Grand Theft Auto V Legacy",
+                        "launcher": "exe",
+                        "target": r"C:\Program Files\Rockstar Games\Launcher\Launcher.exe",
+                        "args": f'-launchTitleInFolder "{rockstar_dir}"',
+                        "workdir": rockstar_dir,
+                        "watch_process": "GTA5.exe",
+                        "source": "windows-rockstar",
+                    },
+                    {
+                        "id": "epic-grand-theft-auto-v-enhanced",
+                        "name": "Grand Theft Auto V Enhanced",
+                        "launcher": "epic",
+                        "target": "com.epicgames.launcher://apps/abc123?action=launch&silent=true",
+                        "source": "windows-epic",
+                    },
+                ],
+            }
+        ),
+        encoding="utf-8",
+    )
+
+    merged, added, updated = sync_libraries(
+        list(seeded.values()), win_library_json=win_json, steam_root=steam
+    )
+    by_id = {g.id: g for g in merged}
+    assert added == 1 and updated == 3
+
+    story = by_id["gta-v-enhanced-story-mode"]
+    assert story.runtime == "steam-proton"
+    assert story.target == "steam://rungameid/3240220"
+
+    eft = by_id["escape-from-tarkov"]
+    assert eft.runtime == "win-kernel" and eft.source == "windows-bsg"
+    assert eft.target == r"E:\BSG\BsgLauncher\BsgLauncher.exe"
+    assert eft.workdir == r"E:\BSG\BsgLauncher"
+    assert eft.launch_timeout_sec == 900
+
+    legacy = by_id["gta-v-legacy"]
+    assert legacy.launcher == "exe" and legacy.runtime == "win-kernel"
+    assert legacy.args == f'-launchTitleInFolder "{rockstar_dir}"'
+    assert legacy.workdir == rockstar_dir
+
+    # Epic display name resolves to the preset and keeps the Windows-kernel route.
+    enhanced = by_id["gta-v-enhanced"]
+    assert enhanced.launcher == "epic" and enhanced.runtime == "win-kernel"
+    assert enhanced.watch_process == "GTA5_Enhanced.exe"
+    assert enhanced.args == "" and enhanced.workdir == ""
+
+    # A Steam copy of Tarkov on Windows is routed through Steam by appid.
+    steam_json = tmp_path / "win_steam.json"
+    steam_json.write_text(
+        json.dumps(
+            {
+                "games": [
+                    {
+                        "id": "steam-3932890",
+                        "name": "Escape from Tarkov",
+                        "launcher": "steam",
+                        "target": "steam://rungameid/3932890",
+                        "source": "windows-steam",
+                        "appid": "3932890",
+                    }
+                ]
+            }
+        ),
+        encoding="utf-8",
+    )
+    merged2, _, _ = sync_libraries(
+        load_library(tmp_path / "missing.json"), win_library_json=steam_json, steam_root=tmp_path / "none"
+    )
+    eft2 = {g.id: g for g in merged2}["escape-from-tarkov"]
+    assert eft2.launcher == "steam" and eft2.target == "steam://rungameid/3932890"
+    assert eft2.workdir == "" and eft2.watch_process.startswith("EscapeFromTarkov.exe")
+
+    # The handoff the real Windows runner consumes carries args, workdir and the long timeout.
+    esp = tmp_path / "esp"
+    esp.mkdir()
+    cfg = SwitcherConfig(efi_mount=str(esp), windows_boot_id="0002")
+    calls: list[list[str]] = []
+
+    def runner(cmd: list[str]) -> subprocess.CompletedProcess[str]:
+        calls.append(cmd)
+        return subprocess.CompletedProcess(cmd, 0, "", "")
+
+    rep = launch_game(legacy, cfg, runner=runner)
+    assert rep.ok and rep.runtime == "win-kernel"
+    handoff = read_handoff(esp / "NTBridge")
+    assert handoff is not None
+    assert handoff.launcher == "exe"
+    assert handoff.args == f'-launchTitleInFolder "{rockstar_dir}"'
+    assert handoff.workdir == rockstar_dir
+    assert handoff.watch_process == "GTA5.exe"
+    assert handoff.launch_timeout_sec == 300
+
+    ntrun = REPO_ROOT / "build" / "ntrun"
+    win_runner = REPO_ROOT / "build" / "ntbridge-win-runner.exe"
+    if ntrun.exists() and win_runner.exists():
+        clear_handoff(esp / "NTBridge")
+        launch_game(eft, cfg, runner=runner)
+        res = subprocess.run(
+            [str(ntrun), str(win_runner), "--dry-run", "--handoff-dir", str(esp / "NTBridge")],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        assert res.returncode == 0, res.stdout + res.stderr
+        assert "escape-from-tarkov" in res.stdout
+        assert read_handoff(esp / "NTBridge") is None  # consumed by the runner
+
+
+def test_call_of_duty_store_pages_and_cold_war_routing(tmp_path: Path) -> None:
+    seeded = {g.id: g for g in load_library(tmp_path / "missing.json")}
+    assert seeded["call-of-duty"].runtime == "win-kernel"
+    assert seeded["call-of-duty-black-ops-cold-war"].runtime == "steam-proton"
+
+    # Cold War installed in Linux Steam stays on Linux (no kernel anti-cheat).
+    steam = tmp_path / "Steam"
+    sa = steam / "steamapps"
+    sa.mkdir(parents=True)
+    (sa / "appmanifest_1985810.acf").write_text(
+        '"AppState"\n{\n  "appid" "1985810"\n  "name" "Call of Duty\u00ae: Black Ops Cold War"\n}\n',
+        encoding="utf-8",
+    )
+
+    # Black Ops 7 found on the Windows partition under its own store appid.
+    win_json = tmp_path / "win_library.json"
+    win_json.write_text(
+        json.dumps(
+            {
+                "games": [
+                    {
+                        "id": "steam-3606480",
+                        "name": "Call of Duty\u00ae: Black Ops 7",
+                        "launcher": "steam",
+                        "target": "steam://rungameid/3606480",
+                        "source": "windows-steam",
+                        "appid": "3606480",
+                    }
+                ]
+            }
+        ),
+        encoding="utf-8",
+    )
+    merged, added, updated = sync_libraries(
+        list(seeded.values()), win_library_json=win_json, steam_root=steam
+    )
+    by_id = {g.id: g for g in merged}
+    assert added == 0 and updated == 2
+    assert "steam-3606480" not in by_id
+
+    cod = by_id["call-of-duty"]
+    assert cod.runtime == "win-kernel" and cod.source == "windows-steam"
+    assert cod.target == "steam://rungameid/3606480"
+    assert cod.watch_process == "cod.exe"
+
+    cold_war = by_id["call-of-duty-black-ops-cold-war"]
+    assert cold_war.runtime == "steam-proton" and cold_war.source == "linux-steam"
+
+    cfg = SwitcherConfig(efi_mount=str(tmp_path), windows_boot_id="0002")
+    rep = launch_game(cold_war, cfg, dry_run=True)
+    assert rep.runtime == "steam-proton"
+    assert rep.commands == [["steam", "steam://rungameid/1985810"]]
+
+    # Store names resolve without an appid too (e.g. a Battle.net or Epic listing).
+    name_json = tmp_path / "win_names.json"
+    name_json.write_text(
+        json.dumps(
+            {
+                "games": [
+                    {
+                        "id": "epic-call-of-duty-modern-warfare-iii",
+                        "name": "Call of Duty\u00ae: Modern Warfare\u00ae III",
+                        "launcher": "epic",
+                        "target": "com.epicgames.launcher://apps/x?action=launch&silent=true",
+                        "source": "windows-epic",
+                    }
+                ]
+            }
+        ),
+        encoding="utf-8",
+    )
+    merged2, _, _ = sync_libraries([], win_library_json=name_json, steam_root=tmp_path / "none")
+    assert [g.id for g in merged2] == ["call-of-duty"]
+    assert merged2[0].runtime == "win-kernel" and merged2[0].watch_process == "cod.exe"

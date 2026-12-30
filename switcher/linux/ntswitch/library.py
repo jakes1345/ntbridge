@@ -47,7 +47,10 @@ KNOWN_GAMES: list[GameEntry] = [
         launcher="steam",
         target="steam://rungameid/1938090",
         watch_process="cod.exe",
-        notes="Requires Ricochet kernel anti-cheat.",
+        notes=(
+            "Black Ops 7, Black Ops 6, Modern Warfare III and Warzone all launch from this entry. "
+            "Requires Ricochet kernel anti-cheat; Black Ops 7 also needs Secure Boot and TPM 2.0 on in firmware."
+        ),
         source="preset",
         appid="1938090",
     ),
@@ -74,6 +77,56 @@ KNOWN_GAMES: list[GameEntry] = [
         appid="1085660",
     ),
     GameEntry(
+        id="escape-from-tarkov",
+        name="Escape from Tarkov",
+        runtime="win-kernel",
+        launcher="exe",
+        target=r"C:\Battlestate Games\BsgLauncher\BsgLauncher.exe",
+        workdir=r"C:\Battlestate Games\BsgLauncher",
+        watch_process="EscapeFromTarkov.exe,EscapeFromTarkovArena.exe",
+        launch_timeout_sec=900,
+        notes=(
+            "Requires Windows BattlEye anti-cheat (no Linux/Proton support). "
+            "Opens the BSG Launcher; press Play there. Steam copies are re-pointed by `ntswitch sync`."
+        ),
+        source="preset",
+        appid="3932890",
+    ),
+    GameEntry(
+        id="gta-v-enhanced",
+        name="Grand Theft Auto V Enhanced",
+        runtime="win-kernel",
+        launcher="steam",
+        target="steam://rungameid/3240220",
+        watch_process="GTA5_Enhanced.exe",
+        launch_timeout_sec=300,
+        notes="GTA Online requires Windows BattlEye anti-cheat. Story Mode also runs on Linux via Proton.",
+        source="preset",
+        appid="3240220",
+    ),
+    GameEntry(
+        id="gta-v-legacy",
+        name="Grand Theft Auto V Legacy",
+        runtime="win-kernel",
+        launcher="steam",
+        target="steam://rungameid/271590",
+        watch_process="GTA5.exe",
+        launch_timeout_sec=300,
+        notes="GTA Online requires Windows BattlEye anti-cheat. Story Mode also runs on Linux via Proton.",
+        source="preset",
+        appid="271590",
+    ),
+    GameEntry(
+        id="call-of-duty-black-ops-cold-war",
+        name="Call of Duty: Black Ops Cold War",
+        runtime="steam-proton",
+        launcher="steam",
+        target="steam://rungameid/1985810",
+        notes="No kernel anti-cheat. Community reports it running under Proton; not officially supported on Linux.",
+        source="preset",
+        appid="1985810",
+    ),
+    GameEntry(
         id="forza-horizon-6",
         name="Forza Horizon 6",
         runtime="steam-proton",
@@ -94,9 +147,50 @@ KNOWN_GAMES: list[GameEntry] = [
     ),
 ]
 
+def _norm_name(name: str) -> str:
+    """Lower-case a store display name and drop trademark symbols."""
+    return " ".join(name.replace("\u00ae", "").replace("\u2122", "").lower().split())
+
+
 _KNOWN_BY_APPID: dict[str, GameEntry] = {g.appid: g for g in KNOWN_GAMES if g.appid}
 _KNOWN_BY_ID: dict[str, GameEntry] = {g.id: g for g in KNOWN_GAMES}
-_KNOWN_BY_NAME: dict[str, GameEntry] = {g.name.lower(): g for g in KNOWN_GAMES}
+_KNOWN_BY_NAME: dict[str, GameEntry] = {_norm_name(g.name): g for g in KNOWN_GAMES}
+
+# Steam store pages that belong to another catalog entry (same launcher, same
+# anti-cheat). A discovered copy keeps its own appid in the launch target.
+_APPID_ALIASES: dict[str, str] = {
+    "3606480": "call-of-duty",  # Call of Duty: Black Ops 7
+    "2933620": "call-of-duty",  # Call of Duty: Black Ops 6
+    "2519060": "call-of-duty",  # Call of Duty: Modern Warfare III (2023)
+    "1962663": "call-of-duty",  # Call of Duty: Warzone
+}
+for _appid, _gid in _APPID_ALIASES.items():
+    _KNOWN_BY_APPID.setdefault(_appid, _KNOWN_BY_ID[_gid])
+
+# Store/launcher display names that differ from the preset name.
+_NAME_ALIASES: dict[str, str] = {
+    "grand theft auto v": "gta-v-legacy",
+    "grand theft auto v: legacy": "gta-v-legacy",
+    "grand theft auto v: enhanced": "gta-v-enhanced",
+    "gta v": "gta-v-legacy",
+    "gta v enhanced": "gta-v-enhanced",
+    "escape from tarkov: arena": "escape-from-tarkov",
+    "escape from tarkov arena": "escape-from-tarkov",
+    "call of duty: black ops 7": "call-of-duty",
+    "call of duty: black ops 6": "call-of-duty",
+    "call of duty: modern warfare iii": "call-of-duty",
+    "call of duty: warzone": "call-of-duty",
+    "call of duty black ops: cold war": "call-of-duty-black-ops-cold-war",
+}
+for _alias, _gid in _NAME_ALIASES.items():
+    _KNOWN_BY_NAME.setdefault(_alias, _KNOWN_BY_ID[_gid])
+
+# Anti-cheat titles whose single-player mode still runs on Linux under Proton.
+# When one is installed in Linux Steam it gets a second, no-reboot library entry.
+_PROTON_OFFLINE_MODES: dict[str, tuple[str, str]] = {
+    "3240220": ("Story Mode", "Single-player on Linux via Proton. GTA Online needs the Windows entry."),
+    "271590": ("Story Mode", "Single-player on Linux via Proton. GTA Online needs the Windows entry."),
+}
 
 
 def load_library(path: Path, *, seed_if_missing: bool = True) -> list[GameEntry]:
@@ -156,7 +250,24 @@ def scan_linux_steam(steam_root: Path | None = None) -> list[GameEntry]:
                 continue
             seen_appids.add(appid)
             known = _KNOWN_BY_APPID.get(appid)
-            if known:
+            offline = _PROTON_OFFLINE_MODES.get(appid)
+            if known and offline and known.runtime == "win-kernel":
+                # A Linux-side install can only serve the offline mode; the
+                # win-kernel preset keeps pointing at the Windows partition.
+                mode, mode_notes = offline
+                found.append(
+                    GameEntry(
+                        id=f"{known.id}-{mode.lower().replace(' ', '-')}",
+                        name=f"{known.name} ({mode})",
+                        runtime="steam-proton",
+                        launcher="steam",
+                        target=f"steam://rungameid/{appid}",
+                        notes=mode_notes,
+                        source="linux-steam",
+                        appid=appid,
+                    )
+                )
+            elif known:
                 found.append(
                     GameEntry(
                         id=known.id,
@@ -165,6 +276,7 @@ def scan_linux_steam(steam_root: Path | None = None) -> list[GameEntry]:
                         launcher="steam",
                         target=f"steam://rungameid/{appid}",
                         watch_process=known.watch_process,
+                        launch_timeout_sec=known.launch_timeout_sec,
                         notes=known.notes,
                         source="linux-steam",
                         appid=appid,
@@ -199,12 +311,15 @@ def import_windows_scan(win_library_json: Path) -> list[GameEntry]:
         launcher = str(item.get("launcher", "uri"))
         target = str(item.get("target", ""))
         watch = str(item.get("watch_process", ""))
+        args = str(item.get("args", ""))
+        workdir = str(item.get("workdir", ""))
         source = str(item.get("source", "windows-scan"))
+        timeout = 120
 
         known = (
             _KNOWN_BY_APPID.get(appid)
             or _KNOWN_BY_ID.get(gid)
-            or _KNOWN_BY_NAME.get(name.lower())
+            or _KNOWN_BY_NAME.get(_norm_name(name))
         )
         if known:
             gid = known.id
@@ -213,6 +328,7 @@ def import_windows_scan(win_library_json: Path) -> list[GameEntry]:
             # Windows-scanned anti-cheat or Xbox titles stay on win-kernel.
             runtime = "win-kernel" if (known.runtime == "win-kernel" or launcher == "xbox") else known.runtime
             notes = known.notes
+            timeout = known.launch_timeout_sec
         else:
             runtime = "win-kernel"
             notes = "Discovered on Windows gaming partition."
@@ -227,7 +343,10 @@ def import_windows_scan(win_library_json: Path) -> list[GameEntry]:
                 runtime=runtime,
                 launcher=launcher,
                 target=target,
+                args=args,
+                workdir=workdir,
                 watch_process=watch,
+                launch_timeout_sec=timeout,
                 notes=notes,
                 source=source,
                 appid=appid,
@@ -259,7 +378,11 @@ def sync_libraries(
             added += 1
         elif cur.source == "preset":
             # Promote preset with discovered launcher/target/watch metadata
-            cur.target = g.target or cur.target
+            if g.target:
+                # args/workdir belong to the target they were discovered with.
+                cur.target = g.target
+                cur.args = g.args
+                cur.workdir = g.workdir
             cur.launcher = g.launcher or cur.launcher
             if not cur.watch_process and g.watch_process:
                 cur.watch_process = g.watch_process

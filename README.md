@@ -7,8 +7,8 @@ Open-source **Windows + Linux hybrid** gaming platform — built to run **every*
 1. **Seamless Console-Mode Kernel Switcher (`switcher/` — `ntswitch` + `ntbridge-win-runner.exe`)**
    - Your daily OS stays **pure Linux** with **normal username & password login** (SDDM on Linux + standard sign-in on Windows — no forced auto-login).
    - **First-Boot Setup Wizard (OOBE)** (`ntswitch setup` / `ntbridge-oobe`) pops up automatically on first login to check hardware, pick gaming stores (Steam, Heroic, ProtonUp-Qt, Lutris, Xbox Cloud), pair your Windows UEFI partition, and 1-click export your **Windows Setup Kit**.
-   - **One unified library** (`ntswitch gui` desktop app or `ntswitch ui` terminal UI) merges Linux Steam, Windows Steam, native PC **Xbox Game Pass** apps, Riot, Epic, `ntrun`, and Cloud Gaming.
-   - Clicking a Windows-kernel-only game (**Apex Legends**, **VALORANT**, **Fortnite**, **Call of Duty**, **Destiny 2**, native **Game Pass**) writes an atomic one-shot handoff to `<ESP>/NTBridge/handoff.ini`, sets UEFI `BootNext` (`efibootmgr -n`), fast-reboots straight into a stripped **console-mode Windows shell** (no desktop bloat!), tracks the real game process, and reboots **straight back into Linux** when you quit.
+   - **One unified library** (`ntswitch gui` desktop app or `ntswitch ui` terminal UI) merges Linux Steam, Windows Steam, native PC **Xbox Game Pass** apps, Riot, Epic, Battlestate Games Launcher, Rockstar Games Launcher, `ntrun`, and Cloud Gaming.
+   - Clicking a Windows-kernel-only game (**Apex Legends**, **Escape from Tarkov**, **GTA Online**, **VALORANT**, **Fortnite**, **Call of Duty**, **Destiny 2**, native **Game Pass**) writes an atomic one-shot handoff to `<ESP>/NTBridge/handoff.ini`, sets UEFI `BootNext` (`efibootmgr -n`), fast-reboots straight into a stripped **console-mode Windows shell** (no desktop bloat!), tracks the real game process, and reboots **straight back into Linux** when you quit.
    - Full recovery safety nets: immediate handoff consumption (no boot loops), 5-min TTL, `Left Shift`/`F8` desktop escape hatch, `[D]` desktop key, and automatic `handoff.ini` rollback if `BootNext` fails.
    - See [docs/KERNEL_SWITCHER.md](docs/KERNEL_SWITCHER.md).
 
@@ -23,7 +23,9 @@ Open-source **Windows + Linux hybrid** gaming platform — built to run **every*
 
 | Game / Workload | How NTBridge Runs It |
 | :--- | :--- |
-| **Apex Legends, VALORANT, Fortnite, CoD, Destiny 2, R6 Siege** | `ntswitch` -> bare-metal console-mode Windows kernel (0% VM detection, 100% genuine kernel) |
+| **Apex Legends, Escape from Tarkov, GTA Online, VALORANT, Fortnite, CoD (Black Ops 7 / Black Ops 6 / MW III / Warzone), Destiny 2, R6 Siege** | `ntswitch` -> bare-metal console-mode Windows kernel (0% VM detection, 100% genuine kernel) |
+| **Call of Duty: Black Ops Cold War, classic CoD titles** | Instant launch on Linux via Steam + Proton (no kernel anti-cheat) |
+| **GTA V Story Mode** (installed in Linux Steam) | Instant launch on Linux via Steam + Proton (separate library entry; GTA Online stays on the Windows route) |
 | **Xbox Game Pass (native PC installs)** | `ntswitch` -> bare-metal console-mode Windows kernel (full Gaming Services + Store licensing) |
 | **Forza Horizon 6 & Steam/Proton library** | Instant launch on Linux via Steam + Proton (`ntsync` autoloaded) |
 | **Xbox Game Pass (Cloud)** | Instant on Linux via `ntbridge-gamepass` |
