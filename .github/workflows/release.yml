@@ -1,0 +1,155 @@
+name: Release NTBridge
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Release tag name (e.g. v0.1.0)'
+        required: true
+        default: 'v0.1.0'
+      build_iso:
+        description: 'Also build bootable Anaconda installer ISO from GHCR image'
+        type: boolean
+        default: false
+
+permissions:
+  contents: write
+  packages: read
+
+jobs:
+  package-artifacts:
+    runs-on: ubuntu-24.04
+    outputs:
+      release_tag: ${{ steps.meta.outputs.tag }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Determine release tag
+        id: meta
+        run: |
+          if [[ "${{ github.event_name }}" == "workflow_dispatch" ]]; then
+            echo "tag=${{ inputs.tag }}" >> "$GITHUB_OUTPUT"
+          else
+            echo "tag=${GITHUB_REF_NAME}" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Install build & MinGW cross-compile toolchain
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y build-essential gcc-mingw-w64-x86-64 file python3-pytest zip
+
+      - name: Build and verify everything
+        run: make clean && make check
+
+      - name: Package NTBridge-Windows-Kit.zip and Linux x86_64 bundle
+        run: |
+          mkdir -p dist/win-kit dist/linux-stage
+          PYTHONPATH=switcher/linux python3 -m ntswitch export-kit dist/win-kit
+          (cd dist/win-kit && zip -r ../NTBridge-Windows-Kit.zip .)
+
+          make install DESTDIR="$(pwd)/dist/linux-stage" PREFIX=/usr/local
+          tar -C dist/linux-stage -czf dist/ntbridge-linux-x86_64.tar.gz .
+
+          (cd dist && sha256sum NTBridge-Windows-Kit.zip ntbridge-linux-x86_64.tar.gz > SHA256SUMS.txt)
+          ls -lh dist/
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: release-bundles
+          path: |
+            dist/NTBridge-Windows-Kit.zip
+            dist/ntbridge-linux-x86_64.tar.gz
+            dist/SHA256SUMS.txt
+
+  build-installer-iso:
+    needs: package-artifacts
+    if: github.event_name == 'push' || inputs.build_iso == true
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Free disk space for ISO build
+        run: |
+          sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/lib/android /usr/local/share/boost /usr/share/swift || true
+          df -h
+
+      - name: Build bootable Anaconda installer ISO via bootc-image-builder
+        env:
+          OWNER: ${{ github.repository_owner }}
+          GH_ACTOR: ${{ github.actor }}
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          OWNER_LOWER=$(echo "$OWNER" | tr '[:upper:]' '[:lower:]')
+          IMAGE="ghcr.io/${OWNER_LOWER}/ntbridge-os:latest"
+          echo "$GH_TOKEN" | sudo podman login ghcr.io -u "$GH_ACTOR" --password-stdin
+          ./os/scripts/build-iso.sh "$IMAGE" anaconda-iso "$(pwd)/iso-out"
+
+      - name: Prepare ISO asset (split if > 1900 MiB for GitHub Release limit)
+        run: |
+          mkdir -p iso-dist
+          ISO_FILE=$(find iso-out -name '*.iso' | head -1)
+          test -n "$ISO_FILE"
+          SIZE_MB=$(( $(stat -c%s "$ISO_FILE") / 1048576 ))
+          echo "Built ISO: $ISO_FILE (${SIZE_MB} MiB)"
+          if (( SIZE_MB > 1900 )); then
+            split -b 1800M "$ISO_FILE" iso-dist/ntbridge-os.iso.part.
+          else
+            cp "$ISO_FILE" iso-dist/ntbridge-os.iso
+          fi
+          (cd iso-dist && sha256sum * > ISO-SHA256SUMS.txt)
+          ls -lh iso-dist/
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: installer-iso
+          path: iso-dist/*
+
+  publish-release:
+    needs: [ package-artifacts, build-installer-iso ]
+    if: always() && needs.package-artifacts.result == 'success' && (needs.build-installer-iso.result == 'success' || needs.build-installer-iso.result == 'skipped')
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: release-bundles
+          path: release-assets
+
+      - uses: actions/download-artifact@v4
+        if: needs.build-installer-iso.result == 'success'
+        with:
+          name: installer-iso
+          path: release-assets
+
+      - name: Publish GitHub Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ needs.package-artifacts.outputs.release_tag }}
+          OWNER: ${{ github.repository_owner }}
+        run: |
+          OWNER_LOWER=$(echo "$OWNER" | tr '[:upper:]' '[:lower:]')
+          cat > notes.md <<EOF
+          ## NTBridge ${TAG}
+
+          ### Included Assets
+          - **\`NTBridge-Windows-Kit.zip\`** — Unzip on your Windows gaming partition and run \`.\install-runner.ps1\` in Administrator PowerShell (keeps normal Windows sign-in, installs \`ntbridge-win-runner.exe\` + \`NTBridge-ESP-Bridge\` SYSTEM boot task).
+          - **\`ntbridge-linux-x86_64.tar.gz\`** — Prebuilt \`ntrun\` (clean-room native Windows x64 PE loader), \`ntswitch\` (GUI/TUI/CLI + First-Boot Setup Wizard + Linux gamepad support), and Polkit policy. Extract to \`/\` on any x86-64 Linux distro.
+          - **NTBridge OS OCI Image (Fedora Atomic / Universal Blue \`bootc\`):**
+            \`\`\`bash
+            sudo bootc switch ghcr.io/${OWNER_LOWER}/ntbridge-os:latest
+            \`\`\`
+          - If \`ntbridge-os.iso.part.*\` files are attached, reassemble before flashing:
+            \`\`\`bash
+            cat ntbridge-os.iso.part.* > ntbridge-os.iso
+            \`\`\`
+          EOF
+
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" release-assets/* --clobber
+          else
+            gh release create "$TAG" release-assets/* \
+              --title "NTBridge ${TAG}" \
+              --notes-file notes.md
+          fi

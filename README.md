@@ -59,7 +59,7 @@ NTBRIDGE_EFI_DIR=/tmp/ntbridge-esp PYTHONPATH=switcher/linux python3 -m ntswitch
 - `src/` — Clean-room `ntrun` PE64 loader and Win32/CRT DLL implementations
 - `tests/` & `demos/` — MinGW PE32+ test suite and multi-threaded Win32 benchmark (`bench.exe`)
 - `os/` — Fedora Atomic / Universal Blue `Containerfile`, `ujust` recipes, and ISO builder
-- `docs/` — [KERNEL_SWITCHER.md](docs/KERNEL_SWITCHER.md), [ARCHITECTURE.md](docs/ARCHITECTURE.md), [ROADMAP.md](docs/ROADMAP.md), [VFIO_PASSTHROUGH.md](docs/VFIO_PASSTHROUGH.md)
+- `docs/` — [INSTALL.md](docs/INSTALL.md), [KERNEL_SWITCHER.md](docs/KERNEL_SWITCHER.md), [ARCHITECTURE.md](docs/ARCHITECTURE.md), [ROADMAP.md](docs/ROADMAP.md), [VFIO_PASSTHROUGH.md](docs/VFIO_PASSTHROUGH.md)
 
 ## License
 

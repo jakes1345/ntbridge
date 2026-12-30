@@ -442,3 +442,60 @@ def test_runner_edge_cases_and_privileged_helper_validation(tmp_path: Path) -> N
     assert bad_esp.returncode == 2
 
 
+def test_linux_gamepad_event_decoder_and_poller(tmp_path: Path) -> None:
+    import os
+    import struct
+    from ntswitch.gamepad import (
+        GamepadPoller,
+        JS_EVENT_AXIS,
+        JS_EVENT_BUTTON,
+        JS_EVENT_FORMAT,
+        JS_EVENT_INIT,
+        decode_js_event,
+        parse_js_event,
+    )
+
+    # Synthetic button press & release + ignored init event
+    pkt = struct.pack(JS_EVENT_FORMAT, 100, 1, JS_EVENT_BUTTON, 0)
+    t, val, etype, num = parse_js_event(pkt)
+    assert (t, val, etype, num) == (100, 1, JS_EVENT_BUTTON, 0)
+
+    axis_state: dict[int, int] = {}
+    assert decode_js_event(1, JS_EVENT_BUTTON | JS_EVENT_INIT, 0, axis_state) is None
+    assert decode_js_event(1, JS_EVENT_BUTTON, 0, axis_state) == "confirm"
+    assert decode_js_event(0, JS_EVENT_BUTTON, 0, axis_state) is None
+    assert decode_js_event(1, JS_EVENT_BUTTON, 5, axis_state) == "next_filter"
+    assert decode_js_event(1, JS_EVENT_BUTTON, 7, axis_state) == "setup"
+
+    # Axis deadzone + edge-triggered repeat suppression + recenter
+    assert decode_js_event(5000, JS_EVENT_AXIS, 1, axis_state) is None
+    assert decode_js_event(30000, JS_EVENT_AXIS, 1, axis_state) == "down"
+    assert decode_js_event(32000, JS_EVENT_AXIS, 1, axis_state) is None  # held
+    assert decode_js_event(0, JS_EVENT_AXIS, 1, axis_state) is None      # recentered
+    assert decode_js_event(-30000, JS_EVENT_AXIS, 1, axis_state) == "up"
+    assert decode_js_event(32767, JS_EVENT_AXIS, 6, axis_state) == "next_filter"
+
+    # Live GamepadPoller reading real js_event bytes from a named FIFO
+    fifo = tmp_path / "js0"
+    os.mkfifo(fifo)
+    writer = os.open(str(fifo), os.O_RDWR | os.O_NONBLOCK)
+    try:
+        poller = GamepadPoller(device_finder=lambda: fifo)
+        poller.start()
+        os.write(
+            writer,
+            struct.pack(JS_EVENT_FORMAT, 1, 32767, JS_EVENT_AXIS, 7)
+            + struct.pack(JS_EVENT_FORMAT, 2, 1, JS_EVENT_BUTTON, 2),
+        )
+        actions: list[str] = []
+        deadline = time.time() + 2.0
+        while len(actions) < 2 and time.time() < deadline:
+            actions.extend(poller.drain_actions())
+            time.sleep(0.02)
+        poller.stop()
+        assert actions == ["down", "dry_run"]
+    finally:
+        os.close(writer)
+
+
+

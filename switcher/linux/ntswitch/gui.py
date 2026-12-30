@@ -6,11 +6,14 @@ import os
 import sys
 
 from .efi import find_esp_mount, handoff_dir_for_esp
+from .gamepad import GamepadPoller
 from .handoff import read_last_run
 from .launcher import launch_game, launch_windows_desktop
 from .library import load_library, save_library, sync_libraries
 from .models import GameEntry, SwitcherConfig, VALID_LAUNCHERS, VALID_RUNTIMES
 from .oobe import collect_system_check, run_oobe_gui
+
+FILTER_ORDER = ("all", "win-kernel", "steam-proton", "xbox-cloud", "ntrun", "linux-native")
 
 RUNTIME_LABELS = {
     "all": "All Games",
@@ -58,6 +61,7 @@ def run_gui(config: SwitcherConfig) -> int:
     active_filter = tk.StringVar(value="all")
     search_var = tk.StringVar(value="")
     status_var = tk.StringVar(value=f"Signed in as {check.username}@{check.hostname} — {len(games)} game(s) ready.")
+    gamepad = GamepadPoller()
 
     # Top bar
     top = tk.Frame(root, bg=PANEL, padx=18, pady=12)
@@ -71,6 +75,8 @@ def run_gui(config: SwitcherConfig) -> int:
         bg=PANEL, fg=MUTED, font=("Sans", 9),
     )
     hdr_info.pack(side="left", pady=(3, 0))
+    pad_badge = tk.Label(left_hdr, text="  [KB/Mouse]", bg=PANEL, fg=MUTED, font=("Sans", 9, "bold"))
+    pad_badge.pack(side="left", pady=(3, 0))
 
     right_hdr = tk.Frame(top, bg=PANEL)
     right_hdr.pack(side="right")
@@ -330,8 +336,81 @@ def run_gui(config: SwitcherConfig) -> int:
         games = load_library(config.resolved_library_path())
         refresh_list()
 
+    def move_selection(delta: int) -> None:
+        if not filtered:
+            return
+        sel = listbox.curselection()
+        cur = sel[0] if sel else 0
+        nxt = (cur + delta) % len(filtered)
+        listbox.selection_clear(0, "end")
+        listbox.selection_set(nxt)
+        listbox.see(nxt)
+        show_detail()
+
+    def cycle_filter(delta: int) -> None:
+        cur = active_filter.get()
+        idx = FILTER_ORDER.index(cur) if cur in FILTER_ORDER else 0
+        set_filter(FILTER_ORDER[(idx + delta) % len(FILTER_ORDER)])
+
+    def handle_action(action: str) -> None:
+        if action == "up":
+            move_selection(-1)
+        elif action == "down":
+            move_selection(1)
+        elif action == "prev_filter":
+            cycle_filter(-1)
+        elif action == "next_filter":
+            cycle_filter(1)
+        elif action == "confirm":
+            on_launch(False)
+        elif action == "dry_run":
+            on_launch(True)
+        elif action == "sync":
+            do_sync()
+        elif action == "setup":
+            open_setup()
+        elif action == "back":
+            status_var.set("Controls: D-Pad/Arrows Move | LB/RB Filter | A/Enter Launch | X Dry-Run | Y Sync | Start Setup")
+
+    def poll_gamepad() -> None:
+        if gamepad.connected:
+            pad_badge.config(text=f"  [Gamepad: {gamepad.device_name}]", fg="#3fb950")
+        else:
+            pad_badge.config(text="  [KB/Mouse]", fg=MUTED)
+        for act in gamepad.drain_actions():
+            handle_action(act)
+        if root.winfo_exists():
+            root.after(40, poll_gamepad)
+
+    def _on_key(evt) -> None:
+        if root.focus_get() is search_entry:
+            if evt.keysym == "Escape":
+                listbox.focus_set()
+            return
+        k = evt.keysym
+        if k in ("Up", "k"):
+            handle_action("up")
+        elif k in ("Down", "j"):
+            handle_action("down")
+        elif k == "Return":
+            handle_action("confirm")
+        elif k == "Tab":
+            handle_action("next_filter")
+            return "break"
+        elif k == "ISO_Left_Tab":
+            handle_action("prev_filter")
+            return "break"
+        elif k in ("t", "T"):
+            handle_action("dry_run")
+        elif k in ("s", "S"):
+            handle_action("sync")
+        elif k == "slash":
+            search_entry.focus_set()
+            return "break"
+
     listbox.bind("<<ListboxSelect>>", show_detail)
     listbox.bind("<Double-Button-1>", lambda _e: on_launch(False))
+    root.bind("<Key>", _on_key)
     search_var.trace_add("write", lambda *_: refresh_list())
 
     # Status bar
@@ -339,5 +418,10 @@ def run_gui(config: SwitcherConfig) -> int:
     sbar.pack(fill="x")
 
     set_filter("all")
-    root.mainloop()
+    gamepad.start()
+    root.after(40, poll_gamepad)
+    try:
+        root.mainloop()
+    finally:
+        gamepad.stop()
     return 0
