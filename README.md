@@ -23,7 +23,8 @@ Open-source **Windows + Linux hybrid** gaming platform — built to run **every*
 
 | Game / Workload | How NTBridge Runs It |
 | :--- | :--- |
-| **Apex Legends, Escape from Tarkov, GTA Online, VALORANT, Fortnite, CoD, Destiny 2, R6 Siege** | `ntswitch` -> bare-metal console-mode Windows kernel (0% VM detection, 100% genuine kernel) |
+| **Apex Legends, Escape from Tarkov, GTA Online, VALORANT, Fortnite, CoD (Black Ops 7 / Black Ops 6 / MW III / Warzone), Destiny 2, R6 Siege** | `ntswitch` -> bare-metal console-mode Windows kernel (0% VM detection, 100% genuine kernel) |
+| **Call of Duty: Black Ops Cold War, classic CoD titles** | Instant launch on Linux via Steam + Proton (no kernel anti-cheat) |
 | **GTA V Story Mode** (installed in Linux Steam) | Instant launch on Linux via Steam + Proton (separate library entry; GTA Online stays on the Windows route) |
 | **Xbox Game Pass (native PC installs)** | `ntswitch` -> bare-metal console-mode Windows kernel (full Gaming Services + Store licensing) |
 | **Forza Horizon 6 & Steam/Proton library** | Instant launch on Linux via Steam + Proton (`ntsync` autoloaded) |

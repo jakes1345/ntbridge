@@ -645,3 +645,79 @@ def test_tarkov_and_gta_presets_scan_import_and_handoff(tmp_path: Path) -> None:
         assert res.returncode == 0, res.stdout + res.stderr
         assert "escape-from-tarkov" in res.stdout
         assert read_handoff(esp / "NTBridge") is None  # consumed by the runner
+
+
+def test_call_of_duty_store_pages_and_cold_war_routing(tmp_path: Path) -> None:
+    seeded = {g.id: g for g in load_library(tmp_path / "missing.json")}
+    assert seeded["call-of-duty"].runtime == "win-kernel"
+    assert seeded["call-of-duty-black-ops-cold-war"].runtime == "steam-proton"
+
+    # Cold War installed in Linux Steam stays on Linux (no kernel anti-cheat).
+    steam = tmp_path / "Steam"
+    sa = steam / "steamapps"
+    sa.mkdir(parents=True)
+    (sa / "appmanifest_1985810.acf").write_text(
+        '"AppState"\n{\n  "appid" "1985810"\n  "name" "Call of Duty\u00ae: Black Ops Cold War"\n}\n',
+        encoding="utf-8",
+    )
+
+    # Black Ops 7 found on the Windows partition under its own store appid.
+    win_json = tmp_path / "win_library.json"
+    win_json.write_text(
+        json.dumps(
+            {
+                "games": [
+                    {
+                        "id": "steam-3606480",
+                        "name": "Call of Duty\u00ae: Black Ops 7",
+                        "launcher": "steam",
+                        "target": "steam://rungameid/3606480",
+                        "source": "windows-steam",
+                        "appid": "3606480",
+                    }
+                ]
+            }
+        ),
+        encoding="utf-8",
+    )
+    merged, added, updated = sync_libraries(
+        list(seeded.values()), win_library_json=win_json, steam_root=steam
+    )
+    by_id = {g.id: g for g in merged}
+    assert added == 0 and updated == 2
+    assert "steam-3606480" not in by_id
+
+    cod = by_id["call-of-duty"]
+    assert cod.runtime == "win-kernel" and cod.source == "windows-steam"
+    assert cod.target == "steam://rungameid/3606480"
+    assert cod.watch_process == "cod.exe"
+
+    cold_war = by_id["call-of-duty-black-ops-cold-war"]
+    assert cold_war.runtime == "steam-proton" and cold_war.source == "linux-steam"
+
+    cfg = SwitcherConfig(efi_mount=str(tmp_path), windows_boot_id="0002")
+    rep = launch_game(cold_war, cfg, dry_run=True)
+    assert rep.runtime == "steam-proton"
+    assert rep.commands == [["steam", "steam://rungameid/1985810"]]
+
+    # Store names resolve without an appid too (e.g. a Battle.net or Epic listing).
+    name_json = tmp_path / "win_names.json"
+    name_json.write_text(
+        json.dumps(
+            {
+                "games": [
+                    {
+                        "id": "epic-call-of-duty-modern-warfare-iii",
+                        "name": "Call of Duty\u00ae: Modern Warfare\u00ae III",
+                        "launcher": "epic",
+                        "target": "com.epicgames.launcher://apps/x?action=launch&silent=true",
+                        "source": "windows-epic",
+                    }
+                ]
+            }
+        ),
+        encoding="utf-8",
+    )
+    merged2, _, _ = sync_libraries([], win_library_json=name_json, steam_root=tmp_path / "none")
+    assert [g.id for g in merged2] == ["call-of-duty"]
+    assert merged2[0].runtime == "win-kernel" and merged2[0].watch_process == "cod.exe"

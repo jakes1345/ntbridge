@@ -47,7 +47,10 @@ KNOWN_GAMES: list[GameEntry] = [
         launcher="steam",
         target="steam://rungameid/1938090",
         watch_process="cod.exe",
-        notes="Requires Ricochet kernel anti-cheat.",
+        notes=(
+            "Black Ops 7, Black Ops 6, Modern Warfare III and Warzone all launch from this entry. "
+            "Requires Ricochet kernel anti-cheat; Black Ops 7 also needs Secure Boot and TPM 2.0 on in firmware."
+        ),
         source="preset",
         appid="1938090",
     ),
@@ -114,6 +117,16 @@ KNOWN_GAMES: list[GameEntry] = [
         appid="271590",
     ),
     GameEntry(
+        id="call-of-duty-black-ops-cold-war",
+        name="Call of Duty: Black Ops Cold War",
+        runtime="steam-proton",
+        launcher="steam",
+        target="steam://rungameid/1985810",
+        notes="No kernel anti-cheat. Community reports it running under Proton; not officially supported on Linux.",
+        source="preset",
+        appid="1985810",
+    ),
+    GameEntry(
         id="forza-horizon-6",
         name="Forza Horizon 6",
         runtime="steam-proton",
@@ -134,9 +147,25 @@ KNOWN_GAMES: list[GameEntry] = [
     ),
 ]
 
+def _norm_name(name: str) -> str:
+    """Lower-case a store display name and drop trademark symbols."""
+    return " ".join(name.replace("\u00ae", "").replace("\u2122", "").lower().split())
+
+
 _KNOWN_BY_APPID: dict[str, GameEntry] = {g.appid: g for g in KNOWN_GAMES if g.appid}
 _KNOWN_BY_ID: dict[str, GameEntry] = {g.id: g for g in KNOWN_GAMES}
-_KNOWN_BY_NAME: dict[str, GameEntry] = {g.name.lower(): g for g in KNOWN_GAMES}
+_KNOWN_BY_NAME: dict[str, GameEntry] = {_norm_name(g.name): g for g in KNOWN_GAMES}
+
+# Steam store pages that belong to another catalog entry (same launcher, same
+# anti-cheat). A discovered copy keeps its own appid in the launch target.
+_APPID_ALIASES: dict[str, str] = {
+    "3606480": "call-of-duty",  # Call of Duty: Black Ops 7
+    "2933620": "call-of-duty",  # Call of Duty: Black Ops 6
+    "2519060": "call-of-duty",  # Call of Duty: Modern Warfare III (2023)
+    "1962663": "call-of-duty",  # Call of Duty: Warzone
+}
+for _appid, _gid in _APPID_ALIASES.items():
+    _KNOWN_BY_APPID.setdefault(_appid, _KNOWN_BY_ID[_gid])
 
 # Store/launcher display names that differ from the preset name.
 _NAME_ALIASES: dict[str, str] = {
@@ -147,6 +176,11 @@ _NAME_ALIASES: dict[str, str] = {
     "gta v enhanced": "gta-v-enhanced",
     "escape from tarkov: arena": "escape-from-tarkov",
     "escape from tarkov arena": "escape-from-tarkov",
+    "call of duty: black ops 7": "call-of-duty",
+    "call of duty: black ops 6": "call-of-duty",
+    "call of duty: modern warfare iii": "call-of-duty",
+    "call of duty: warzone": "call-of-duty",
+    "call of duty black ops: cold war": "call-of-duty-black-ops-cold-war",
 }
 for _alias, _gid in _NAME_ALIASES.items():
     _KNOWN_BY_NAME.setdefault(_alias, _KNOWN_BY_ID[_gid])
@@ -285,7 +319,7 @@ def import_windows_scan(win_library_json: Path) -> list[GameEntry]:
         known = (
             _KNOWN_BY_APPID.get(appid)
             or _KNOWN_BY_ID.get(gid)
-            or _KNOWN_BY_NAME.get(name.lower())
+            or _KNOWN_BY_NAME.get(_norm_name(name))
         )
         if known:
             gid = known.id
