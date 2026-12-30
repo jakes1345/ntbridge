@@ -21,4 +21,4 @@ jobs:
         run: make clean && make check
 
       - name: Syntax-check shell scripts
-        run: bash -n tests/run_tests.sh os/scripts/build-iso.sh os/files/usr/bin/ntbridge-* os/files/usr/bin/ntswitch
+        run: bash -n tests/run_tests.sh os/scripts/build-iso.sh os/files/usr/bin/ntbridge-* os/files/usr/bin/ntswitch os/files/usr/libexec/ntbridge-privileged

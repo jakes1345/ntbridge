@@ -1,0 +1,69 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+# Privileged helper invoked via pkexec (GUI) or sudo (CLI) to perform strictly
+# validated EFI System Partition handoff writes and UEFI BootNext updates.
+#
+# Subcommands:
+#   stage-handoff <esp_dir> <boot_id> <handoff_src_file>
+#   clear-handoff <esp_dir>
+#   set-boot-next <boot_id>
+#   clear-boot-next
+
+validate_boot_id() {
+    local bid="$1"
+    if [[ ! "$bid" =~ ^[0-9A-Fa-f]{4}$ ]]; then
+        echo "error: invalid UEFI boot ID '$bid'" >&2
+        exit 2
+    fi
+}
+
+validate_esp_dir() {
+    local dir="$1"
+    if [[ -z "$dir" || "$dir" == *".."* || ! -d "$dir" ]]; then
+        echo "error: invalid ESP directory '$dir'" >&2
+        exit 2
+    fi
+}
+
+cmd="${1:-}"
+shift || true
+
+case "$cmd" in
+    stage-handoff)
+        esp="${1:-}"
+        bid="${2:-}"
+        src="${3:-}"
+        validate_esp_dir "$esp"
+        validate_boot_id "$bid"
+        if [[ ! -f "$src" ]]; then
+            echo "error: handoff source file not found: $src" >&2
+            exit 2
+        fi
+        hdir="${esp}/NTBridge"
+        mkdir -p "$hdir"
+        install -m 0644 "$src" "${hdir}/handoff.ini.tmp"
+        mv -f "${hdir}/handoff.ini.tmp" "${hdir}/handoff.ini"
+        if ! efibootmgr -n "$bid"; then
+            rm -f "${hdir}/handoff.ini" "${hdir}/handoff.ini.tmp"
+            exit 1
+        fi
+        ;;
+    clear-handoff)
+        esp="${1:-}"
+        validate_esp_dir "$esp"
+        rm -f "${esp}/NTBridge/handoff.ini" "${esp}/NTBridge/handoff.ini.tmp"
+        ;;
+    set-boot-next)
+        bid="${1:-}"
+        validate_boot_id "$bid"
+        efibootmgr -n "$bid"
+        ;;
+    clear-boot-next)
+        efibootmgr -N
+        ;;
+    *)
+        echo "usage: ntbridge-privileged <stage-handoff|clear-handoff|set-boot-next|clear-boot-next> ..." >&2
+        exit 2
+        ;;
+esac

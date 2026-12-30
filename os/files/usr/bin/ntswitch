@@ -1,3 +1,18 @@
 #!/usr/bin/env bash
 set -euo pipefail
-PYTHONPATH="/usr/lib/ntbridge${PYTHONPATH:+:$PYTHONPATH}" exec python3 -m ntswitch "$@"
+
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+PREFIX_LIB="${SCRIPT_DIR}/../lib/ntbridge"
+
+if [[ -d "${PREFIX_LIB}/ntswitch" ]]; then
+    LIB_DIR="$PREFIX_LIB"
+elif [[ -d "/usr/lib/ntbridge/ntswitch" ]]; then
+    LIB_DIR="/usr/lib/ntbridge"
+elif [[ -d "/usr/local/lib/ntbridge/ntswitch" ]]; then
+    LIB_DIR="/usr/local/lib/ntbridge"
+else
+    echo "error: ntswitch library directory not found" >&2
+    exit 1
+fi
+
+PYTHONPATH="${LIB_DIR}${PYTHONPATH:+:$PYTHONPATH}" exec python3 -m ntswitch "$@"

@@ -65,22 +65,23 @@ def run_gui(config: SwitcherConfig) -> int:
     left_hdr = tk.Frame(top, bg=PANEL)
     left_hdr.pack(side="left")
     tk.Label(left_hdr, text="NTBridge", bg=PANEL, fg=FG, font=("Sans", 16, "bold")).pack(side="left")
-    tk.Label(
+    hdr_info = tk.Label(
         left_hdr,
         text=f"  |  {check.username}  |  ESP: {check.esp_mount or 'unset'}  |  WinBoot: {check.windows_boot_id or 'auto'}",
         bg=PANEL, fg=MUTED, font=("Sans", 9),
-    ).pack(side="left", pady=(3, 0))
+    )
+    hdr_info.pack(side="left", pady=(3, 0))
 
     right_hdr = tk.Frame(top, bg=PANEL)
     right_hdr.pack(side="right")
 
     def open_setup() -> None:
-        root.withdraw()
-        try:
-            run_oobe_gui(config)
-        finally:
-            root.deiconify()
-            reload_games()
+        run_oobe_gui(config, parent=root)
+        updated_check = collect_system_check(config)
+        hdr_info.config(
+            text=f"  |  {updated_check.username}  |  ESP: {updated_check.esp_mount or 'unset'}  |  WinBoot: {updated_check.windows_boot_id or 'auto'}"
+        )
+        reload_games()
 
     def do_sync() -> None:
         nonlocal games
@@ -256,7 +257,7 @@ def run_gui(config: SwitcherConfig) -> int:
             ):
                 return
         try:
-            rep = launch_game(g, config, dry_run=dry_run)
+            rep = launch_game(g, config, dry_run=dry_run, detached=True)
             status_var.set(rep.message)
             if dry_run:
                 messagebox.showinfo("Dry-Run Preview", rep.message)

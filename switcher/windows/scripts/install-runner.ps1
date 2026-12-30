@@ -1,4 +1,4 @@
-# NTBridge - Install Console-Mode Windows Runner
+# NTBridge - Install Console-Mode Windows Runner (preserves normal Windows login)
 # Must be run in an elevated PowerShell prompt on the Windows gaming partition.
 param(
     [switch]$SystemWide,
@@ -25,6 +25,23 @@ New-Item -ItemType Directory -Force -Path $installDir | Out-Null
 $dest = Join-Path $installDir "ntbridge-win-runner.exe"
 Copy-Item -Force -Path $RunnerPath -Destination $dest
 
+$syncSrc = Join-Path $PSScriptRoot "sync-esp-handoff.ps1"
+if (Test-Path $syncSrc) {
+    $syncDest = Join-Path $installDir "sync-esp-handoff.ps1"
+    Copy-Item -Force -Path $syncSrc -Destination $syncDest
+
+    # Register SYSTEM startup task so unelevated normal logins can read handoff.ini
+    # from C:\ProgramData\NTBridge without mountvol admin prompts.
+    $action = New-ScheduledTaskAction -Execute "powershell.exe" -Argument "-NoProfile -ExecutionPolicy Bypass -File `"$syncDest`""
+    $trigger = New-ScheduledTaskTrigger -AtStartup
+    $principal = New-ScheduledTaskPrincipal -UserId "NT AUTHORITY\SYSTEM" -LogonType ServiceAccount -RunLevel Highest
+    Register-ScheduledTask -TaskName "NTBridge-ESP-Bridge" -Action $action -Trigger $trigger -Principal $principal -Force | Out-Null
+}
+
+$dataDir = "C:\ProgramData\NTBridge"
+New-Item -ItemType Directory -Force -Path $dataDir | Out-Null
+& icacls $dataDir /grant "*S-1-5-32-545:(OI)(CI)M" /T /Q | Out-Null
+
 if ($SystemWide) {
     $regPath = "HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Winlogon"
 } else {
@@ -44,11 +61,12 @@ if (Test-Path $powerPath) {
 
 Write-Host ""
 Write-Host "NTBridge Console-Mode Runner installed successfully!" -ForegroundColor Green
-Write-Host "  Binary:   $dest"
-Write-Host "  Scope:    $(if ($SystemWide) { 'System-Wide (HKLM)' } else { 'Current User (HKCU)' })"
-Write-Host "  FastBoot: Disabled (HiberbootEnabled=0)"
+Write-Host "  Binary:      $dest"
+Write-Host "  Scope:       $(if ($SystemWide) { 'System-Wide (HKLM)' } else { 'Current User (HKCU)' })"
+Write-Host "  Login Mode:  Normal Windows sign-in preserved (SYSTEM ESP bridge registered)"
+Write-Host "  FastBoot:    Disabled (HiberbootEnabled=0)"
 Write-Host ""
 Write-Host "Safety escape hatches:" -ForegroundColor Yellow
 Write-Host "  - Hold Left Shift or F8 at sign-in to open normal Windows Desktop (explorer.exe)."
-Write-Host "  - Booting without <ESP>\NTBridge\handoff.ini always opens normal Windows Desktop."
+Write-Host "  - Booting without a valid handoff.ini always opens normal Windows Desktop."
 Write-Host "  - Run uninstall-runner.ps1 anytime to restore explorer.exe."

@@ -149,9 +149,10 @@ static int run_dry_mode(const char *handoff_dir)
         return 4;
     }
 
+    const char *st = (_stricmp(h.launcher, "desktop") == 0) ? "desktop" : "ok";
     char msg[256];
     snprintf(msg, sizeof msg, "dry-run completed (%s)", h.launcher);
-    if (nt_handoff_write_last_run(last_run_path, "ok", h.id, h.name, 0, 0, now, msg) != 0) {
+    if (nt_handoff_write_last_run(last_run_path, st, h.id, h.name, 0, 0, now, msg) != 0) {
         fprintf(stderr, "DRY-RUN FAIL: could not write last_run.ini\n");
         return 5;
     }
@@ -318,14 +319,17 @@ static HANDLE launch_target(const struct nt_handoff *h)
     if (_stricmp(h->launcher, "steam") == 0) {
         char steam_exe[512];
         if (read_steam_exe(steam_exe, sizeof steam_exe) == 0) {
-            char cmd[2048];
-            snprintf(cmd, sizeof cmd, "\"%s\" -silent -nochatui -nofriendsui %s", steam_exe, h->target);
+            char cmd[2400];
+            if (h->args[0])
+                snprintf(cmd, sizeof cmd, "\"%s\" -silent -nochatui -nofriendsui %s %s", steam_exe, h->target, h->args);
+            else
+                snprintf(cmd, sizeof cmd, "\"%s\" -silent -nochatui -nofriendsui %s", steam_exe, h->target);
             if (CreateProcessA(NULL, cmd, NULL, NULL, FALSE, 0, NULL, NULL, &si, &pi)) {
                 CloseHandle(pi.hThread);
                 return pi.hProcess;
             }
         }
-        ShellExecuteA(NULL, "open", h->target, NULL, NULL, SW_SHOWNORMAL);
+        ShellExecuteA(NULL, "open", h->target, h->args[0] ? h->args : NULL, NULL, SW_SHOWNORMAL);
         return NULL;
     }
 
@@ -351,9 +355,11 @@ static void write_result_esp(const char *explicit_dir, const char *status,
     char dir[512];
     if (explicit_dir && explicit_dir[0]) {
         snprintf(dir, sizeof dir, "%s", explicit_dir);
-    } else {
-        if (mount_esp(&drive) != 0) return;
+    } else if (mount_esp(&drive) == 0) {
         snprintf(dir, sizeof dir, "%c:\\NTBridge", drive);
+    } else {
+        /* Normal unelevated login: write to ProgramData; SYSTEM boot bridge syncs to ESP. */
+        snprintf(dir, sizeof dir, "C:\\ProgramData\\NTBridge");
     }
     CreateDirectoryA(dir, NULL);
     char last_run[1024];
@@ -396,14 +402,21 @@ int main(int argc, char **argv)
     const char *explicit_dir = handoff_dir_arg ? handoff_dir_arg : getenv("NTBRIDGE_HANDOFF_DIR");
     char esp_drive = 0;
     char handoff_dir[512];
+    const char *programdata_dir = "C:\\ProgramData\\NTBridge";
+    char pd_handoff[512];
+    join_path(pd_handoff, sizeof pd_handoff, programdata_dir, "handoff.ini");
+
     if (explicit_dir && explicit_dir[0]) {
         snprintf(handoff_dir, sizeof handoff_dir, "%s", explicit_dir);
-    } else {
-        if (mount_esp(&esp_drive) != 0) {
-            launch_explorer_and_wait();
-            return 0;
-        }
+    } else if (file_exists(pd_handoff)) {
+        /* Populated at boot by NTBridge-ESP-Bridge SYSTEM task (works for normal users). */
+        snprintf(handoff_dir, sizeof handoff_dir, "%s", programdata_dir);
+        explicit_dir = programdata_dir;
+    } else if (mount_esp(&esp_drive) == 0) {
         snprintf(handoff_dir, sizeof handoff_dir, "%c:\\NTBridge", esp_drive);
+    } else {
+        launch_explorer_and_wait();
+        return 0;
     }
 
     char handoff_path[1024], active_path[1024];

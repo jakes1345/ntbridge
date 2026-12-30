@@ -125,10 +125,55 @@ def handoff_dir_for_esp(esp_mount: Path) -> Path:
     return esp_mount / "NTBridge"
 
 
+import shutil
+import sys
+
+
+def find_privileged_helper() -> str | None:
+    for p in ("/usr/libexec/ntbridge-privileged", "/usr/local/libexec/ntbridge-privileged"):
+        if Path(p).is_file() and os.access(p, os.X_OK):
+            return p
+    return None
+
+
+def _prefer_pkexec() -> bool:
+    return (
+        os.geteuid() != 0
+        and shutil.which("pkexec") is not None
+        and (bool(os.environ.get("DISPLAY") or os.environ.get("WAYLAND_DISPLAY")) and not sys.stdin.isatty())
+    )
+
+
 def _maybe_sudo(cmd: list[str]) -> list[str]:
     if os.geteuid() == 0:
         return cmd
+    if _prefer_pkexec():
+        return ["pkexec", *cmd]
     return ["sudo", *cmd]
+
+
+def stage_handoff_privileged(
+    esp_mount: Path,
+    boot_id: str,
+    staged_file: Path,
+    *,
+    dry_run: bool = False,
+    runner: CommandRunner = _default_runner,
+) -> list[str]:
+    """Use the Polkit/sudo helper to atomically write handoff.ini into a root-owned ESP and set BootNext."""
+    bid = validate_boot_id(boot_id)
+    helper = find_privileged_helper()
+    if not helper:
+        raise PermissionError(
+            f"Cannot write to {esp_mount} and privileged helper (/usr/libexec/ntbridge-privileged) is not installed."
+        )
+    cmd = _maybe_sudo([helper, "stage-handoff", str(esp_mount), bid, str(staged_file)])
+    if dry_run:
+        return cmd
+    res = runner(cmd)
+    if res.returncode != 0:
+        raise RuntimeError(res.stderr.strip() or res.stdout.strip() or "Privileged handoff staging failed")
+    return cmd
 
 
 def set_boot_next(
@@ -138,7 +183,11 @@ def set_boot_next(
     runner: CommandRunner = _default_runner,
 ) -> list[str]:
     bid = validate_boot_id(boot_id)
-    cmd = _maybe_sudo(["efibootmgr", "-n", bid])
+    helper = find_privileged_helper()
+    if _prefer_pkexec() and helper:
+        cmd = ["pkexec", helper, "set-boot-next", bid]
+    else:
+        cmd = _maybe_sudo(["efibootmgr", "-n", bid])
     if dry_run:
         return cmd
     res = runner(cmd)
@@ -152,7 +201,11 @@ def clear_boot_next(
     dry_run: bool = False,
     runner: CommandRunner = _default_runner,
 ) -> list[str]:
-    cmd = _maybe_sudo(["efibootmgr", "-N"])
+    helper = find_privileged_helper()
+    if _prefer_pkexec() and helper:
+        cmd = ["pkexec", helper, "clear-boot-next"]
+    else:
+        cmd = _maybe_sudo(["efibootmgr", "-N"])
     if dry_run:
         return cmd
     res = runner(cmd)

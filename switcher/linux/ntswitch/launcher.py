@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import secrets
 import subprocess
+import tempfile
 import time
 from dataclasses import dataclass
 from pathlib import Path
@@ -15,9 +16,11 @@ from .efi import (
     handoff_dir_for_esp,
     read_efi_state,
     set_boot_next,
+    stage_handoff_privileged,
     trigger_reboot,
+    validate_boot_id,
 )
-from .handoff import clear_handoff, write_handoff
+from .handoff import clear_handoff, format_handoff, write_handoff
 from .models import GameEntry, HandoffPayload, SwitcherConfig
 
 CommandRunner = Callable[[list[str]], subprocess.CompletedProcess[str]]
@@ -40,14 +43,14 @@ class LaunchReport:
 
 def _resolve_win_boot_id(config: SwitcherConfig, runner: CommandRunner) -> str:
     if config.windows_boot_id:
-        return config.windows_boot_id.strip().upper()
+        return validate_boot_id(config.windows_boot_id)
     state = read_efi_state(runner=runner)
     win = find_windows_entry(state)
     if win is None:
         raise RuntimeError(
             "Windows Boot Manager UEFI entry not found. Set windows_boot_id in config.json."
         )
-    return win.boot_id
+    return validate_boot_id(win.boot_id)
 
 
 def launch_game(
@@ -56,6 +59,7 @@ def launch_game(
     *,
     dry_run: bool = False,
     no_return: bool = False,
+    detached: bool = False,
     runner: CommandRunner = _default_runner,
 ) -> LaunchReport:
     if game.runtime == "win-kernel":
@@ -96,7 +100,28 @@ def launch_game(
                 boot_id=boot_id,
             )
 
-        hpath = write_handoff(hdir, payload)
+        try:
+            hpath = write_handoff(hdir, payload)
+        except PermissionError:
+            # Root-owned /boot/efi: stage into temp file and commit + set BootNext atomically via helper.
+            with tempfile.NamedTemporaryFile("w", encoding="utf-8", delete=False, suffix=".ini") as tf:
+                tf.write(format_handoff(payload))
+                staged = Path(tf.name)
+            try:
+                bn_cmd = stage_handoff_privileged(esp, boot_id, staged, dry_run=False, runner=runner)
+            finally:
+                staged.unlink(missing_ok=True)
+            rb_cmd = trigger_reboot(dry_run=False, runner=runner)
+            return LaunchReport(
+                ok=True,
+                runtime="win-kernel",
+                dry_run=False,
+                message=f"Rebooting into Windows Console Mode for {game.name} (BootNext={boot_id}).",
+                commands=[bn_cmd, rb_cmd],
+                handoff_path=str(hdir / "handoff.ini"),
+                boot_id=boot_id,
+            )
+
         try:
             bn_cmd = set_boot_next(boot_id, dry_run=False, runner=runner)
         except Exception:
@@ -136,6 +161,16 @@ def launch_game(
             runtime=game.runtime,
             dry_run=True,
             message=f"[dry-run] Would run: {' '.join(cmd)}",
+            commands=[cmd],
+        )
+
+    if detached and runner is _default_runner:
+        subprocess.Popen(cmd, start_new_session=True)
+        return LaunchReport(
+            ok=True,
+            runtime=game.runtime,
+            dry_run=False,
+            message=f"Started {game.name} via {game.runtime}.",
             commands=[cmd],
         )
 

@@ -18,6 +18,7 @@ from .efi import (
     find_windows_entry,
     handoff_dir_for_esp,
     read_efi_state,
+    validate_boot_id,
 )
 from .library import load_library, save_library, sync_libraries
 from .models import SwitcherConfig, default_config_dir
@@ -170,8 +171,11 @@ def apply_oobe_choices(
     install_runner=None,
 ) -> dict[str, object]:
     """Persist config, optionally export Windows kit, sync library, install Flatpaks, and mark OOBE done."""
+    win_id = choices.windows_boot_id.strip()
+    if win_id:
+        win_id = validate_boot_id(win_id)
     config.efi_mount = choices.efi_mount.strip()
-    config.windows_boot_id = choices.windows_boot_id.strip().upper()
+    config.windows_boot_id = win_id
     config.countdown_sec = max(0, min(60, int(choices.countdown_sec)))
     config.handoff_ttl_sec = max(60, min(3600, int(choices.handoff_ttl_sec)))
     cfg_path = config.save()
@@ -295,7 +299,7 @@ def _has_display() -> bool:
     return bool(os.environ.get("DISPLAY") or os.environ.get("WAYLAND_DISPLAY"))
 
 
-def run_oobe_gui(config: SwitcherConfig) -> int:
+def run_oobe_gui(config: SwitcherConfig, *, parent=None) -> int:
     import tkinter as tk
     from tkinter import filedialog, messagebox
 
@@ -309,22 +313,29 @@ def run_oobe_gui(config: SwitcherConfig) -> int:
     ACCENT = "#4f8cff"
     GREEN = "#3fb950"
 
-    root = tk.Tk()
+    embedded = parent is not None
+    root = tk.Toplevel(parent) if embedded else tk.Tk()
+    if embedded:
+        root.transient(parent)
+        root.grab_set()
     root.title("NTBridge Setup Wizard")
     root.geometry("760x540")
     root.minsize(700, 480)
     root.configure(bg=BG)
 
-    step_var = tk.IntVar(value=0)
-    efi_var = tk.StringVar(value=check.esp_mount)
-    win_id_var = tk.StringVar(value=check.windows_boot_id)
-    countdown_var = tk.IntVar(value=config.countdown_sec)
-    ttl_var = tk.IntVar(value=config.handoff_ttl_sec)
-    export_var = tk.StringVar(value=str(Path.home() / "NTBridge-Windows-Kit"))
-    do_export_var = tk.BooleanVar(value=False)
-    sync_var = tk.BooleanVar(value=True)
-    launch_gui_var = tk.BooleanVar(value=True)
-    app_vars = {app_id: tk.BooleanVar(value=(app_id == "com.valvesoftware.Steam")) for app_id, _, _ in FLATPAK_APPS}
+    step_var = tk.IntVar(master=root, value=0)
+    efi_var = tk.StringVar(master=root, value=check.esp_mount)
+    win_id_var = tk.StringVar(master=root, value=check.windows_boot_id)
+    countdown_var = tk.IntVar(master=root, value=config.countdown_sec)
+    ttl_var = tk.IntVar(master=root, value=config.handoff_ttl_sec)
+    export_var = tk.StringVar(master=root, value=str(Path.home() / "NTBridge-Windows-Kit"))
+    do_export_var = tk.BooleanVar(master=root, value=False)
+    sync_var = tk.BooleanVar(master=root, value=True)
+    launch_gui_var = tk.BooleanVar(master=root, value=not embedded)
+    app_vars = {
+        app_id: tk.BooleanVar(master=root, value=(app_id == "com.valvesoftware.Steam"))
+        for app_id, _, _ in FLATPAK_APPS
+    }
 
     # Header
     header = tk.Frame(root, bg=PANEL, padx=24, pady=16)
@@ -352,8 +363,8 @@ def run_oobe_gui(config: SwitcherConfig) -> int:
         for w in body.winfo_children():
             w.destroy()
 
-    def kv_row(parent: tk.Widget, label: str, val: str, color: str = FG) -> None:
-        row = tk.Frame(parent, bg=CARD, padx=12, pady=6)
+    def kv_row(parent_w: tk.Widget, label: str, val: str, color: str = FG) -> None:
+        row = tk.Frame(parent_w, bg=CARD, padx=12, pady=6)
         row.pack(fill="x", pady=3)
         tk.Label(row, text=label, width=22, anchor="w", bg=CARD, fg=MUTED, font=("Sans", 10, "bold")).pack(side="left")
         tk.Label(row, text=val, anchor="w", bg=CARD, fg=color, font=("Sans", 10)).pack(side="left", fill="x", expand=True)
@@ -454,7 +465,7 @@ def run_oobe_gui(config: SwitcherConfig) -> int:
             tk.Entry(prow, textvariable=export_var, bg=BG, fg=FG, insertbackground=FG, relief="flat").pack(side="left", fill="x", expand=True, ipady=4)
 
             def browse_dir() -> None:
-                chosen = filedialog.askdirectory(initialdir=str(Path.home()))
+                chosen = filedialog.askdirectory(initialdir=str(Path.home()), parent=root)
                 if chosen:
                     export_var.set(chosen)
                     do_export_var.set(True)
@@ -477,10 +488,11 @@ def run_oobe_gui(config: SwitcherConfig) -> int:
                 body, text="Sync Steam & Windows game libraries now",
                 variable=sync_var, bg=BG, fg=FG, selectcolor=CARD, activebackground=BG, activeforeground=FG,
             ).pack(anchor="w", pady=(12, 2))
-            tk.Checkbutton(
-                body, text="Open NTBridge Game Launcher when setup finishes",
-                variable=launch_gui_var, bg=BG, fg=FG, selectcolor=CARD, activebackground=BG, activeforeground=FG,
-            ).pack(anchor="w")
+            if not embedded:
+                tk.Checkbutton(
+                    body, text="Open NTBridge Game Launcher when setup finishes",
+                    variable=launch_gui_var, bg=BG, fg=FG, selectcolor=CARD, activebackground=BG, activeforeground=FG,
+                ).pack(anchor="w")
 
     def on_back() -> None:
         if step_var.get() > 0:
@@ -507,20 +519,24 @@ def run_oobe_gui(config: SwitcherConfig) -> int:
         try:
             summary = apply_oobe_choices(config, choices)
         except Exception as exc:
-            messagebox.showerror("NTBridge Setup Error", str(exc))
+            messagebox.showerror("NTBridge Setup Error", str(exc), parent=root)
             return
 
         messagebox.showinfo(
             "NTBridge Setup Complete",
             f"Saved config and {summary['games_total']} game(s) to your unified library.",
+            parent=root,
         )
-        launch_after["gui"] = launch_gui_var.get()
+        launch_after["gui"] = (not embedded) and launch_gui_var.get()
         root.destroy()
 
     back_btn.config(command=on_back)
     next_btn.config(command=on_next)
     render_step()
-    root.mainloop()
+    if embedded:
+        parent.wait_window(root)
+    else:
+        root.mainloop()
 
     if launch_after["gui"]:
         from .gui import run_gui

@@ -233,6 +233,7 @@ def build_parser() -> argparse.ArgumentParser:
     pc.add_argument("--dry-run", action="store_true")
 
     po = sub.add_parser("setup", help="Run NTBridge First-Boot Setup Wizard (GUI or CLI)")
+    po.add_argument("--config", dest="setup_config", help="Path to config.json")
     po.add_argument("--cli", action="store_true", help="Force terminal setup instead of GUI")
     po.add_argument("--first-boot", action="store_true", help="Exit immediately if already completed")
     po.add_argument("--non-interactive", action="store_true", help="Accept detected defaults without prompting")
@@ -248,7 +249,8 @@ def build_parser() -> argparse.ArgumentParser:
 def main(argv: list[str] | None = None) -> int:
     parser = build_parser()
     args = parser.parse_args(argv)
-    config = SwitcherConfig.load(Path(args.config) if args.config else None)
+    cfg_arg = getattr(args, "setup_config", None) or args.config
+    config = SwitcherConfig.load(Path(cfg_arg) if cfg_arg else None)
 
     cmd = args.command or "ui"
     handlers = {

@@ -373,10 +373,72 @@ def test_oobe_first_boot_setup_and_windows_kit_export(
     assert cli_main(["--config", str(cfg_path), "setup", "--first-boot", "--cli", "--non-interactive"]) == 0
     assert capsys.readouterr().out == ""
 
-    # export-kit CLI command works standalone
+    # export-kit CLI command works standalone and includes SYSTEM ESP bridge script
     kit2 = tmp_path / "win-kit-cli"
     assert cli_main(["--config", str(cfg_path), "export-kit", str(kit2)]) == 0
     assert "Exported" in capsys.readouterr().out
     assert (kit2 / "README-WINDOWS.txt").is_file()
-    assert len(export_windows_kit(kit2)) >= 5
+    assert (kit2 / "sync-esp-handoff.ps1").is_file()
+    assert len(export_windows_kit(kit2)) >= 6
+
+    # Invalid Boot ID must be rejected by apply_oobe_choices
+    with pytest.raises(ValueError):
+        apply_oobe_choices(
+            cfg,
+            OobeChoices(efi_mount=str(esp), windows_boot_id="not-hex", run_sync=False),
+        )
+
+
+def test_runner_edge_cases_and_privileged_helper_validation(tmp_path: Path) -> None:
+    ntrun = REPO_ROOT / "build" / "ntrun"
+    runner_exe = REPO_ROOT / "build" / "ntbridge-win-runner.exe"
+    if ntrun.is_file() and runner_exe.is_file():
+        hdir = tmp_path / "NTBridge"
+        hdir.mkdir()
+        now = int(time.time())
+
+        # Desktop handoff records status=desktop
+        write_handoff(
+            hdir,
+            HandoffPayload(
+                id="windows-desktop",
+                name="Windows Desktop",
+                launcher="desktop",
+                return_to_linux=False,
+                created_at=now,
+                expires_at=now + 300,
+            ),
+        )
+        r = subprocess.run([str(ntrun), str(runner_exe), "--dry-run", "--handoff-dir", str(hdir)],
+                           capture_output=True, text=True, check=False)
+        assert r.returncode == 0
+        last = read_last_run(hdir)
+        assert last is not None and last.status == "desktop"
+
+        # Expired handoff is consumed and records status=expired
+        write_handoff(
+            hdir,
+            HandoffPayload(
+                id="apex-legends",
+                name="Apex Legends",
+                launcher="steam",
+                target="steam://rungameid/1172470",
+                created_at=100,
+                expires_at=200,
+            ),
+        )
+        r2 = subprocess.run([str(ntrun), str(runner_exe), "--dry-run", "--handoff-dir", str(hdir)],
+                            capture_output=True, text=True, check=False)
+        assert r2.returncode == 4
+        assert not (hdir / "handoff.ini").exists()
+        last2 = read_last_run(hdir)
+        assert last2 is not None and last2.status == "expired"
+
+    # Privileged helper rejects bad boot IDs and path traversal
+    helper = REPO_ROOT / "os" / "files" / "usr" / "libexec" / "ntbridge-privileged"
+    bad_bid = subprocess.run(["bash", str(helper), "set-boot-next", "zzzz"], capture_output=True, text=True)
+    assert bad_bid.returncode == 2
+    bad_esp = subprocess.run(["bash", str(helper), "clear-handoff", "/tmp/../etc"], capture_output=True, text=True)
+    assert bad_esp.returncode == 2
+
 

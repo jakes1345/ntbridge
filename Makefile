@@ -58,11 +58,20 @@ check: all tests
 
 install: all
 	install -d $(DESTDIR)$(PREFIX)/bin
-	install -d $(DESTDIR)$(PREFIX)/lib/ntbridge
+	install -d $(DESTDIR)$(PREFIX)/libexec
+	install -d $(DESTDIR)$(PREFIX)/lib/ntbridge/ntswitch
 	install -d $(DESTDIR)$(PREFIX)/share/ntbridge/windows-scripts
+	install -d $(DESTDIR)$(PREFIX)/share/polkit-1/actions
 	install -m 0755 $(NTRUN) $(DESTDIR)$(PREFIX)/bin/ntrun
-	cp -r switcher/linux/ntswitch $(DESTDIR)$(PREFIX)/lib/ntbridge/
+	install -m 0644 switcher/linux/ntswitch/*.py $(DESTDIR)$(PREFIX)/lib/ntbridge/ntswitch/
 	install -m 0755 os/files/usr/bin/ntswitch $(DESTDIR)$(PREFIX)/bin/ntswitch
+	install -m 0755 os/files/usr/bin/ntbridge-oobe $(DESTDIR)$(PREFIX)/bin/ntbridge-oobe
+	install -m 0755 os/files/usr/bin/ntbridge-gamepass $(DESTDIR)$(PREFIX)/bin/ntbridge-gamepass
+	install -m 0755 os/files/usr/bin/ntbridge-binfmt $(DESTDIR)$(PREFIX)/bin/ntbridge-binfmt
+	install -m 0755 os/files/usr/bin/ntbridge-vm-check $(DESTDIR)$(PREFIX)/bin/ntbridge-vm-check
+	install -m 0755 os/files/usr/bin/ntbridge-setup $(DESTDIR)$(PREFIX)/bin/ntbridge-setup
+	install -m 0755 os/files/usr/libexec/ntbridge-privileged $(DESTDIR)$(PREFIX)/libexec/ntbridge-privileged
+	install -m 0644 os/files/usr/share/polkit-1/actions/org.ntbridge.switch.policy $(DESTDIR)$(PREFIX)/share/polkit-1/actions/org.ntbridge.switch.policy
 	install -m 0644 $(WIN_RUNNER) $(DESTDIR)$(PREFIX)/share/ntbridge/ntbridge-win-runner.exe
 	install -m 0644 switcher/windows/scripts/*.ps1 $(DESTDIR)$(PREFIX)/share/ntbridge/windows-scripts/
 

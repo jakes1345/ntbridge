@@ -17,9 +17,11 @@ if ($SystemWide) {
     }
 }
 
+Unregister-ScheduledTask -TaskName "NTBridge-ESP-Bridge" -Confirm:$false -ErrorAction SilentlyContinue
+
 $installDir = "C:\Program Files\NTBridge"
 if (Test-Path $installDir) {
     Remove-Item -Recurse -Force -Path $installDir
 }
 
-Write-Host "NTBridge runner removed and Windows Shell restored to explorer.exe." -ForegroundColor Green
+Write-Host "NTBridge runner removed, ESP bridge task unregistered, and Windows Shell restored to explorer.exe." -ForegroundColor Green
